@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<!-- The page may only talk to the restaurant's Supabase, and only runs its own scripts. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://uzrkewizkqdnqpovwune.supabase.co; form-action 'none'; base-uri 'none'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#17211c">
+<title>Trattoria 57 Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- sign in -->
+<section id="signin" class="signin" hidden>
+  <form id="signinForm" class="sbox" novalidate>
+    <div class="logo">T57</div>
+    <h1>Trattoria 57 Dashboard</h1>
+    <p class="muted">Sign in with the restaurant's dashboard login. The dashboard only reads figures from the till. It never changes anything.</p>
+    <label>Email<input id="email" type="email" autocomplete="username" required></label>
+    <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+    <p id="signinErr" class="err" role="alert" hidden></p>
+    <button class="btn" id="signinBtn" type="submit">Sign in</button>
+  </form>
+</section>
+
+<!-- dashboard -->
+<div id="app" class="app" hidden>
+  <nav class="rail" aria-label="Screens">
+    <div class="brand"><div class="logo">T57</div><div><b>Trattoria 57</b><small>Dashboard</small></div></div>
+    <button class="nav on" data-view="overview">Overview</button>
+    <button class="nav" data-view="sales">Sales &amp; menu</button>
+    <button class="nav" data-view="staff">Staff &amp; bookings</button>
+    <div class="foot">
+      <span class="ro">Read only</span>
+      <span id="who"></span>
+      <button class="link" id="signout">Sign out</button>
+    </div>
+  </nav>
+  <main>
+    <header class="top">
+      <div class="seg" role="group" aria-label="Period">
+        <button data-kind="day" class="on">Day</button><button data-kind="week">Week</button><button data-kind="month">Month</button>
+      </div>
+      <div class="dnav">
+        <button class="pm" id="prev" aria-label="Previous">‹</button>
+        <h1 id="plabel">Today</h1>
+        <button class="pm" id="next" aria-label="Next">›</button>
+        <button class="btn ghost" id="today">Today</button>
+      </div>
+      <span class="stamp" id="stamp"></span>
+    </header>
+    <p id="msg" class="banner" hidden></p>
+    <div id="view"></div>
+  </main>
+</div>
+
+<script src="js/till-menu.js"></script>
+<script src="js/readonly-db.js"></script>
+<script src="js/report.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

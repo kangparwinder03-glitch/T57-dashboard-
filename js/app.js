@@ -1,0 +1,128 @@
+// Trattoria 57 dashboard: screens. Reads through T57DB (read-only) and works figures out with T57Report.
+(function(){
+const DB=window.T57DB,RP=window.T57Report;
+const $=id=>document.getElementById(id);
+const esc=v=>String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money=n=>"£"+(+n||0).toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2});
+const money0=n=>"£"+Math.round(+n||0).toLocaleString("en-GB");
+const hm=ms=>{const m=Math.round(ms/60000);return Math.floor(m/60)+"h "+String(m%60).padStart(2,"0")+"m"};
+const mins=ms=>Math.round(ms/60000)+" min";
+const pct=v=>v==null?"":(v>=0?"▲ ":"▼ ")+Math.abs(Math.round(v*100))+"%";
+const dLong=k=>new Date(k+"T12:00:00").toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"});
+const dayTick=k=>{const n=+k.slice(8);return n===1||n%5===0?String(n):""};
+const dShort=k=>new Date(k+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+
+const st={kind:"day",key:RP.todayKey(),view:"overview",data:null,loading:false,last:"",seq:0};
+try{const v=JSON.parse(localStorage.getItem("t57dash-ui")||"{}");if(["day","week","month"].includes(v.kind))st.kind=v.kind;if(["overview","sales","staff"].includes(v.view))st.view=v.view}catch(_){}
+const saveUi=()=>{try{localStorage.setItem("t57dash-ui",JSON.stringify({kind:st.kind,view:st.view}))}catch(_){}};
+
+// ---------- sign in ----------
+function showSignin(msg){$("app").hidden=true;$("signin").hidden=false;const e=$("signinErr");e.hidden=!msg;e.textContent=msg||"";$("email").focus()}
+$("signinForm").addEventListener("submit",async ev=>{ev.preventDefault();const b=$("signinBtn");b.disabled=true;b.textContent="Signing in…";
+  try{await DB.signIn($("email").value.trim(),$("password").value);$("password").value="";start()}
+  catch(e){showSignin(e.status===400||e.status===401?"That email or password isn't right.":"Couldn't reach the database. Check the internet and try again.")}
+  finally{b.disabled=false;b.textContent="Sign in"}});
+$("signout").addEventListener("click",()=>{DB.signOut();st.data=null;$("view").innerHTML="";showSignin("")});
+
+// ---------- controls ----------
+document.querySelectorAll("[data-kind]").forEach(b=>b.addEventListener("click",()=>{st.kind=b.dataset.kind;saveUi();load()}));
+document.querySelectorAll("[data-view]").forEach(b=>b.addEventListener("click",()=>{st.view=b.dataset.view;saveUi();render()}));
+$("prev").addEventListener("click",()=>move(-1));$("next").addEventListener("click",()=>move(1));
+$("today").addEventListener("click",()=>{st.key=RP.todayKey();load()});
+function move(dir){const P=RP.periodRange(st.kind,st.key);let k;
+  if(st.kind==="day")k=RP.addDays(st.key,dir);else if(st.kind==="week")k=RP.addDays(P.s,7*dir);else k=dir<0?RP.addDays(P.s,-1).slice(0,8)+"01":RP.addDays(P.e,1);
+  const t=RP.todayKey();st.key=k>t?t:k;load()}
+function label(){const P=RP.periodRange(st.kind,st.key),t=RP.todayKey();
+  if(st.kind==="day")return st.key===t?"Today":st.key===RP.addDays(t,-1)?"Yesterday":dLong(st.key);
+  if(st.kind==="week")return dShort(P.s)+" – "+dShort(P.e);
+  return new Date(P.s+"T12:00:00").toLocaleDateString("en-GB",{month:"long",year:"numeric"})}
+
+// ---------- loading ----------
+async function load(quiet){
+  const my=++st.seq;
+  document.querySelectorAll("[data-kind]").forEach(b=>b.classList.toggle("on",b.dataset.kind===st.kind));
+  $("plabel").textContent=label();const P=RP.periodRange(st.kind,st.key);$("next").disabled=P.e>=RP.todayKey();
+  if(!quiet){st.data=null;$("view").innerHTML=`<p class="loading">Loading ${esc(label().toLowerCase())}…</p>`}
+  try{const d=await RP.loadPeriod(DB,st.kind,st.key);if(my!==st.seq)return;st.data=d;$("msg").hidden=true;render()}
+  catch(e){if(my!==st.seq)return;if(e.status===401){showSignin("Please sign in again.");return}
+    if(e.status===403||/permission|denied|RLS/i.test(e.message||"")){banner("This login isn't allowed to read the restaurant's figures. Check it's the dashboard login.");if(!quiet)$("view").innerHTML="";return}
+    banner("Couldn't load the figures. Check the internet. It'll try again in a minute.");if(!quiet)$("view").innerHTML=""}
+}
+function banner(t){const m=$("msg");m.textContent=t;m.hidden=false}
+// while today is on screen: once a minute ask only "has any order changed?" and reload if so
+setInterval(async()=>{if(document.hidden||!st.data||!DB.email())return;const P=RP.periodRange(st.kind,st.key);if(P.e<RP.todayKey())return;
+  try{const v=await DB.lastChange();if(v&&v!==st.last){const first=!st.last;st.last=v;if(!first)load(true)}}catch(_){}},60000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&st.data&&Date.now()-st.data.loadedAt>120000)load(true)});
+
+// ---------- pieces ----------
+const card=(cls,title,body,right)=>`<section class="card ${cls}"><h3>${esc(title)}${right?`<span class="r">${right}</span>`:""}</h3>${body}</section>`;
+const kpi=(cls,title,v,s)=>card(cls+" kpi",title,`<div class="v">${v}</div>${s?`<div class="s">${s}</div>`:""}`);
+const empty=t=>`<p class="empty">${esc(t)}</p>`;
+function bars(rows,fmt){if(!rows.length)return empty("Nothing yet.");const max=Math.max(...rows.map(r=>r[1]),1);
+  return `<div class="bars">${rows.map(([l,v,extra,sub])=>`<div class="row"><span title="${esc(l)}">${esc(l)}${sub?`<small>${esc(sub)}</small>`:""}</span><span class="t"><i style="width:${(v/max*100).toFixed(1)}%"></i></span><b>${esc(extra||fmt(v))}</b></div>`).join("")}</div>`}
+function cols(rows,hi){const max=Math.max(...rows.map(r=>r[1]),1);
+  return `<div class="cols">${rows.map(([l,v],i)=>`<div title="${esc(l)}: ${esc(money(v))}">${v?`<em>${esc(money0(v))}</em>`:""}<i class="${i===hi?"now":""}" style="height:${(v/max*85).toFixed(1)}%"></i></div>`).join("")}</div>
+    <div class="axis">${rows.map(([l])=>`<span>${esc(l)}</span>`).join("")}</div>`}
+const rows=list=>list.length?`<div class="rows">${list.map(([a,b,s])=>`<div class="r"><span>${esc(a)}${s?`<small>${esc(s)}</small>`:""}</span><b>${esc(b)}</b></div>`).join("")}</div>`:empty("None.");
+const dish=x=>[x.n,x.q,x.q+" · "+money(x.v),x.en&&x.en!==x.n?x.en:""];
+
+// ---------- screens ----------
+function render(){
+  document.querySelectorAll("[data-view]").forEach(b=>b.classList.toggle("on",b.dataset.view===st.view));
+  const D=st.data;if(!D)return;const R=D.R;
+  $("stamp").textContent="Updated "+new Date(D.loadedAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
+  const cmp=st.kind==="day"?"same day last week":"last "+st.kind;
+  let h="";
+  if(!R.all.length)h+=`<p class="banner">No orders ${st.kind==="day"?"on this day":"in this "+st.kind} yet.</p>`;
+  if(st.view==="overview"){
+    const cardP=R.paidAmt?R.card/R.paidAmt*100:0;
+    let chart;
+    if(st.kind==="day"){const hs=Object.keys(R.hours).map(Number);const h0=hs.length?Math.min(12,...hs):12,h1=hs.length?Math.max(22,...hs):22;
+      const r=[];for(let x=h0;x<=h1;x++)r.push([String(x),R.hours[x]||0]);chart=card("c8","Sales by hour",cols(r,-1))}
+    else{const t=RP.todayKey();chart=card("c8",st.kind==="week"?"Sales by day":"Sales by day of the month",cols(D.byDay.map(x=>[st.kind==="week"?new Date(x.d+"T12:00:00").toLocaleDateString("en-GB",{weekday:"short"}):dayTick(x.d),x.v]),D.byDay.findIndex(x=>x.d===t)),
+      D.best?`Best ${esc(dShort(D.best.d))} · ${esc(money0(D.best.v))}`:"")}
+    h+=`<div class="grid">
+      ${kpi("c6 hero","Takings (paid)",esc(money(R.paidAmt)),`${D.change!=null?`<span class="${D.change>=0?"up":"down"}">${esc(pct(D.change))}</span> on ${esc(cmp)} (${esc(money(D.Rp.paidAmt))}) · `:""}${R.openAmt?esc(money(R.openAmt))+" still open on "+R.openTables+" "+(R.openTables===1?"table":"tables"):"All bills closed"}`)}
+      ${card("c6","Card and cash",`<div class="split"><i style="width:${cardP.toFixed(1)}%"></i><i style="width:${(R.paidAmt?100-cardP:0).toFixed(1)}%"></i></div>
+        <div class="legend"><span>Card <b>${esc(money(R.card))}</b></span><span>Cash <b>${esc(money(R.cash))}</b></span><span>Tips <b>${esc(money(R.tips))}</b> (not in takings)</span></div>`)}
+      ${kpi("c3","Covers",R.covers,R.covers?"spend per head "+esc(money((R.sales-R.discTotal)/R.covers)):"")}
+      ${kpi("c3","Orders",R.all.length,R.itemsSold+" dishes and drinks")}
+      ${kpi("c3","Discounts",esc(money(R.discTotal)),R.discN+" "+(R.discN===1?"bill":"bills"))}
+      ${kpi("c3","Kitchen time",R.served.length?esc(mins(R.avgKitchen)):"—","average, sent to served")}
+      ${chart}
+      ${card("c4","Food and drink",`<div class="split"><i style="width:${(D.foodV+D.drinkV?D.foodV/(D.foodV+D.drinkV)*100:0).toFixed(1)}%"></i><i style="width:${(D.foodV+D.drinkV?D.drinkV/(D.foodV+D.drinkV)*100:0).toFixed(1)}%"></i></div>
+        <div class="legend"><span>Food <b>${esc(money(D.foodV))}</b></span><span>Drinks <b>${esc(money(D.drinkV))}</b></span></div>
+        ${rows([["Takeaway orders",String(R.takeaways)],["Busiest hour",D.busyHour!=null?D.busyHour+":00":"—"],["Voids",money(R.voidTotal)]])}`)}
+      ${card("c6","Best sellers",bars(D.byQ.slice(0,10).map(dish),v=>v))}
+      ${card("c6","Sales by menu section",bars(Object.entries(R.cats).sort((a,b)=>b[1]-a[1]),money))}
+    </div>`;
+  }else if(st.view==="sales"){
+    h+=`<div class="grid">
+      ${card("c6","Best selling food",bars(D.food.slice(0,12).map(dish),v=>v))}
+      ${card("c6","Best selling drinks",bars(D.drink.slice(0,12).map(dish),v=>v))}
+      ${card("c6","Sales by waiter",bars(Object.entries(R.byW).sort((a,b)=>b[1]-a[1]),money))}
+      ${card("c6","Discounts by reason",bars(Object.entries(R.discBy).sort((a,b)=>b[1]-a[1]),money),esc(money(R.discTotal)))}
+      ${st.kind==="month"?card("c6","Weekdays",bars(D.wk.map(x=>[x.n,x.v,money(x.v),x.c?"avg "+money0(x.v/x.c):""]),money)):""}
+      ${card("c6","Sold least",bars(D.least.map(dish),v=>v))}
+      ${card(st.kind==="month"?"c12":"c6","Voids",rows(R.voids.map(x=>[x.q+"× "+x.n+" · "+x.label,money(x.v),[x.r,x.by].filter(Boolean).join(" · ")])),esc(money(R.voidTotal)))}
+      ${st.kind!=="day"?card("c12","Food not sold at all",D.notSold.length?`<div class="tags">${D.notSold.map(n=>`<span>${esc(n)}</span>`).join("")}</div>`:empty("Every dish sold at least once.")):""}
+    </div>`;
+  }else{
+    const sr=Object.entries(R.staffH).sort((a,b)=>b[1]-a[1]);
+    h+=`<div class="grid">
+      ${card("c6","Staff hours",sr.length?rows(sr.map(([id,ms])=>[R.names[id]||"Unknown",hm(ms)]).concat([["Total",hm(R.labour)],["Sales per staff hour",R.labour>=30*60000?money(R.sales/(R.labour/3600e3)):"—"]])):empty("Nobody clocked in."))}
+      ${card("c6","Bookings",rows([["Bookings",String(R.bk.length)],["Guests booked",String(R.bGuests)],["Confirmed / pending",R.bConf+" / "+(R.bk.length-R.bConf)],
+        ["No-shows / cancelled",R.noShows+" / "+R.cancels],["Walk-outs (left without ordering)",String(R.walkouts)]]))}
+      ${card("c6","Kitchen",rows([["Orders served",String(R.served.length)],["Average time, sent to served",R.served.length?mins(R.avgKitchen):"—"],
+        ["Slowest order",R.slowest?R.slowest.label+" · "+mins(R.slowest.tSrv-R.slowest.createdAt):"—"]]))}
+      ${card("c6","Takeaways and walk-ups",rows([["Takeaway orders",String(R.takeaways)],["Bar walk-up sales",money(R.byW["Bar walk-up"]||0)],["QR orders (customers' phones)",money(R.byW["QR (customers)"]||0)]]))}
+    </div>`;
+  }
+  h+=`<p class="muted" style="margin-top:18px;font-size:13px">Figures use the same maths as the till's End of Day Report. Training orders are left out. Customer names and phone numbers are never loaded.</p>`;
+  $("view").innerHTML=h;
+}
+
+// ---------- start ----------
+function start(){$("signin").hidden=true;$("app").hidden=false;$("who").textContent=DB.email()||"";load()}
+DB.resume().then(ok=>ok?start():showSignin(""));
+})();
