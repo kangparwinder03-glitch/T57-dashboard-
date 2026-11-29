@@ -140,7 +140,19 @@ async function loadPeriod(db,kind,k){
   const best=openDays.slice().sort((a,b)=>b.v-a.v)[0]||null,quiet=openDays.slice().sort((a,b)=>a.v-b.v)[0]||null;
   const hrs=Object.entries(R.hours).sort((a,b)=>b[1]-a[1])[0];
   const foodV=its.filter(x=>!x.bar).reduce((a,x)=>a+x.v,0),drinkV=its.filter(x=>x.bar).reduce((a,x)=>a+x.v,0);
-  return Object.assign({},P,{R,Rp,byDay,wk,byQ,food,drink,least,notSold,best,quiet,openDays:openDays.length,busyHour:hrs?+hrs[0]:null,foodV,drinkV,
+  // every dish and drink: how many, eat-in / takeaway / bar walk-up, and £ (voided lines left out, like the Day Report)
+  const where=t=>t.pickup&&!t.walk?"tk":t.walk?"walk":"in";
+  const dishes={};
+  // the same dish saved under its English name, or as extra large, is counted with the dish itself
+  const baseOf=n=>{let b=n;const xl=/ \(XL\)$/.test(b);if(xl)b=b.slice(0,-5);if(ITEMS[b]&&ITEMS[b].alias)b=ITEMS[b].alias;return [b,xl&&!!ITEMS[b]]};
+  R.all.forEach(t=>{const w=where(t);t.items.forEach(x=>{if(x.v)return;const [b,xl]=baseOf(x.n);const k=ITEMS[b]?b:x.n;
+    const d=dishes[k]||(dishes[k]={n:k,en:EN_OF[k]||"",cat:catOf(k),addon:isPizzaAddon(k),bar:BAR_CATS.has(catOf(k)),q:0,v:0,in:0,tk:0,walk:0,xl:0});
+    d.q+=x.q;d.v+=x.q*x.p;d[w]+=x.q;if(xl&&k===b)d.xl+=x.q})});
+  const sections=MENU_NOW.map(c=>c[0]);
+  const menuDishes=MENU_NOW.map(([cat,list])=>[cat,list.map(x=>x[0])]);
+  const tkTickets=R.all.filter(t=>t.pickup&&!t.walk);
+  const takeaway={orders:R.takeaways,sales:tkTickets.reduce((a,t)=>a+t.items.reduce((b,x)=>b+lv(x),0)-(t.discAmt||0),0)};
+  return Object.assign({},P,{R,Rp,dishes,sections,menuDishes,takeaway,byDay,wk,byQ,food,drink,least,notSold,best,quiet,openDays:openDays.length,busyHour:hrs?+hrs[0]:null,foodV,drinkV,
     change:Rp.paidAmt>0?(R.paidAmt-Rp.paidAmt)/Rp.paidAmt:null,loadedAt:Date.now()});
 }
 

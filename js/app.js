@@ -12,8 +12,10 @@ const dLong=k=>new Date(k+"T12:00:00").toLocaleDateString("en-GB",{weekday:"long
 const dayTick=k=>{const n=+k.slice(8);return n===1||n%5===0?String(n):""};
 const dShort=k=>new Date(k+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"short"});
 
+const BAR_SECTIONS=new Set(["Soft Drinks","Beer & Cider","Wine","Prosecco & Spritz","Spirits","Gin","Mixers","Shots","Hot Drinks"]);
+const dq={text:"",unsold:false,where:"all"};   // Every dish: search, show unsold, eat-in/takeaway filter
 const st={kind:"day",key:RP.todayKey(),view:"overview",data:null,loading:false,last:"",seq:0};
-try{const v=JSON.parse(localStorage.getItem("t57dash-ui")||"{}");if(["day","week","month"].includes(v.kind))st.kind=v.kind;if(["overview","sales","staff"].includes(v.view))st.view=v.view}catch(_){}
+try{const v=JSON.parse(localStorage.getItem("t57dash-ui")||"{}");if(["day","week","month"].includes(v.kind))st.kind=v.kind;if(["overview","dishes","sales","staff"].includes(v.view))st.view=v.view}catch(_){}
 const saveUi=()=>{try{localStorage.setItem("t57dash-ui",JSON.stringify({kind:st.kind,view:st.view}))}catch(_){}};
 
 // ---------- sign in ----------
@@ -96,6 +98,32 @@ function render(){
       ${card("c6","Best sellers",bars(D.byQ.slice(0,10).map(dish),v=>v))}
       ${card("c6","Sales by menu section",bars(Object.entries(R.cats).sort((a,b)=>b[1]-a[1]),money))}
     </div>`;
+  }else if(st.view==="dishes"){
+    const pz=Object.values(D.dishes).filter(d=>(d.cat==="Pizza"||d.cat==="Garlic Pizzas")&&!d.addon);
+    const real=Object.values(D.dishes).filter(d=>!d.addon&&d.cat!=="Deals"&&!/^Sauce:/i.test(d.n));
+    const fd=real.filter(d=>!d.bar),dk=real.filter(d=>d.bar);
+    const top=l=>l.slice().sort((a,b)=>b.q-a.q||b.v-a.v).slice(0,8),low=l=>l.slice().sort((a,b)=>a.q-b.q||a.v-b.v).slice(0,8);
+    const dd=d=>[d.n,d.q,d.q+" · "+money(d.v),d.en&&d.en!==d.n?d.en:""];
+    const per=st.kind==="day"?"":st.kind==="week"?" this week":" this month";
+    const soldSet=new Set(Object.keys(D.dishes));let unsoldF=0,unsoldD=0;
+    D.menuDishes.forEach(([cat,l])=>{if(cat==="Deals")return;l.forEach(n=>{if(!soldSet.has(n)&&!/\((pizza|pasta)\)$|^gluten free pizza base$|^Sauce:/i.test(n)){if(BAR_SECTIONS.has(cat))unsoldD++;else unsoldF++}})});
+    const pzQ=pz.reduce((a,d)=>a+d.q,0),pzTk=pz.reduce((a,d)=>a+d.tk,0);
+    h+=`<div class="grid">
+      ${kpi("c3","Pizzas sold",pzQ,`${pzQ-pzTk} eat-in · ${pzTk} takeaway`)}
+      ${kpi("c3","Takeaway orders",D.takeaway.orders,esc(money(D.takeaway.sales))+" after discounts")}
+      ${kpi("c3","Drinks sold",dk.reduce((a,d)=>a+d.q,0),dk.length+" different drinks · "+esc(money(dk.reduce((a,d)=>a+d.v,0))))}
+      ${kpi("c3","Food sold",fd.reduce((a,d)=>a+d.q,0),fd.length+" different dishes · "+esc(money(fd.reduce((a,d)=>a+d.v,0))))}
+      ${card("c6","Most sold food"+per,bars(top(fd).map(dd),v=>v))}
+      ${card("c6","Most sold drinks"+per,bars(top(dk).map(dd),v=>v))}
+      ${card("c6","Least sold food"+per,bars(low(fd).map(dd),v=>v),unsoldF?`<span class="muted">${unsoldF} not sold at all</span>`:"")}
+      ${card("c6","Least sold drinks"+per,bars(low(dk).map(dd),v=>v),unsoldD?`<span class="muted">${unsoldD} not sold at all</span>`:"")}
+      <section class="card c12"><div class="dbar">
+        <input id="dsearch" type="search" placeholder="Find a dish, e.g. margherita or fries" value="${esc(dq.text)}" aria-label="Find a dish">
+        <div class="seg" role="group" aria-label="Show">${[["all","All"],["in","Eat-in"],["tk","Takeaway"]].map(([k,t])=>`<button data-dw="${k}" class="${dq.where===k?"on":""}">${t}</button>`).join("")}</div>
+        <label class="chk"><input type="checkbox" id="dunsold"${dq.unsold?" checked":""}> Show dishes not sold</label>
+        <button class="btn ghost" id="dcopy">Copy list</button>
+      </div><div id="dtable"></div></section>
+    </div>`;
   }else if(st.view==="sales"){
     h+=`<div class="grid">
       ${card("c6","Best selling food",bars(D.food.slice(0,12).map(dish),v=>v))}
@@ -120,6 +148,36 @@ function render(){
   }
   h+=`<p class="muted" style="margin-top:18px;font-size:13px">Figures use the same maths as the till's End of Day Report. Training orders are left out. Customer names and phone numbers are never loaded.</p>`;
   $("view").innerHTML=h;
+  if(st.view==="dishes")wireDishes();
+}
+
+// ---------- Every dish ----------
+function dishRows(){
+  const D=st.data,q=dq.text.trim().toLowerCase(),all={...D.dishes};
+  if(dq.unsold)D.menuDishes.forEach(([cat,list])=>list.forEach(n=>{if(!all[n])all[n]={n,en:EN_OF[n]||"",cat,q:0,v:0,in:0,tk:0,walk:0,xl:0}}));
+  const cnt=d=>dq.where==="in"?d.in:dq.where==="tk"?d.tk:d.q;
+  const list=Object.values(all).filter(d=>(!q||d.n.toLowerCase().includes(q)||(d.en||"").toLowerCase().includes(q))&&(dq.unsold||cnt(d)>0));
+  const order=[...D.sections,...new Set(list.map(d=>d.cat).filter(c=>!D.sections.includes(c)))];
+  return order.map(cat=>[cat,list.filter(d=>d.cat===cat).sort((a,b)=>cnt(b)-cnt(a)||b.v-a.v||a.n.localeCompare(b.n))]).filter(([,l])=>l.length);
+}
+function drawDishes(){
+  const groups=dishRows(),el=$("dtable");if(!el)return;
+  if(!groups.length){el.innerHTML=`<p class="empty" style="padding:14px 0">${dq.text?"No dish matches that.":"Nothing sold yet."}</p>`;return}
+  const tot=l=>l.reduce((a,d)=>({q:a.q+d.q,in:a.in+d.in,tk:a.tk+d.tk,walk:a.walk+d.walk,v:a.v+d.v}),{q:0,in:0,tk:0,walk:0,v:0});
+  el.innerHTML=`<div class="scroll"><table class="dt"><thead><tr><th>Dish</th><th class="n">Sold</th><th class="n">Eat-in</th><th class="n">Takeaway</th><th class="n">Bar walk-up</th><th class="n">Sales</th></tr></thead>
+    ${groups.map(([cat,l])=>{const t=tot(l);return `<tbody><tr class="sec"><th>${esc(cat)}</th><th class="n">${t.q}</th><th class="n">${t.in}</th><th class="n">${t.tk}</th><th class="n">${t.walk||""}</th><th class="n">${esc(money(t.v))}</th></tr>
+      ${l.map(d=>`<tr class="${d.q?"":"zero"}"><td>${esc(d.n)}${d.en&&d.en!==d.n||d.xl?`<small>${esc([d.en&&d.en!==d.n?d.en:"",d.xl?"incl. "+d.xl+" extra large":""].filter(Boolean).join(" · "))}</small>`:""}</td><td class="n"><b>${d.q}</b></td><td class="n">${d.in}</td><td class="n">${d.tk}</td><td class="n">${d.walk||""}</td><td class="n">${esc(money(d.v))}</td></tr>`).join("")}</tbody>`}).join("")}
+  </table></div><p class="muted" style="font-size:13px;margin:10px 0 0">Dishes inside a deal are counted too, usually at £0, because the deal price sits on the deal's own line. Voided items aren't counted. Sales are before bill discounts.</p>`;
+}
+function wireDishes(){
+  drawDishes();
+  $("dsearch").addEventListener("input",e=>{dq.text=e.target.value;drawDishes()});
+  $("dunsold").addEventListener("change",e=>{dq.unsold=e.target.checked;drawDishes()});
+  document.querySelectorAll("[data-dw]").forEach(b=>b.addEventListener("click",()=>{dq.where=b.dataset.dw;document.querySelectorAll("[data-dw]").forEach(x=>x.classList.toggle("on",x===b));drawDishes()}));
+  $("dcopy").addEventListener("click",async()=>{const t=[label(),"Dish\tSold\tEat-in\tTakeaway\tBar walk-up\tSales"];
+    dishRows().forEach(([cat,l])=>{t.push("",cat);l.forEach(d=>t.push([d.n,d.q,d.in,d.tk,d.walk,d.v.toFixed(2)].join("\t")))});
+    try{await navigator.clipboard.writeText(t.join("\n"));$("dcopy").textContent="Copied ✓"}catch(_){$("dcopy").textContent="Couldn't copy"}
+    setTimeout(()=>{const b=$("dcopy");if(b)b.textContent="Copy list"},2000)});
 }
 
 // ---------- start ----------
