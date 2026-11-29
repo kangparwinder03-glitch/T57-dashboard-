@@ -25,7 +25,8 @@ button{font:inherit}
 .sbox label{display:flex;flex-direction:column;gap:6px;font-weight:500}
 .sbox input{font:inherit;font-size:16px;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 .err{color:var(--bad);font-weight:500}
-.logo{width:48px;height:48px;border-radius:12px;border:2px dashed #6f8a7b;display:grid;place-items:center;font:700 18px var(--f-d);color:#9fc4ae;flex:none}
+.logo{width:52px;height:52px;border-radius:12px;flex:none;display:block}
+.logo.big{width:96px;height:96px;border-radius:20px;box-shadow:0 2px 10px #0002}
 
 /* shell */
 .app{display:grid;grid-template-columns:210px minmax(0,1fr);min-height:100vh;background:linear-gradient(90deg,var(--rail) 210px,transparent 210px)}

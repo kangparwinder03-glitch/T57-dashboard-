@@ -9,7 +9,11 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src https://uzrkewizkqdnqpovwune.supabase.co; form-action 'none'; base-uri 'none'">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#17211c">
-<title>Trattoria 57 Dashboard</title>
+<title>T57 Dashboard</title>
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-title" content="T57 Dashboard">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="style.css">
@@ -19,8 +23,8 @@
 <!-- sign in -->
 <section id="signin" class="signin" hidden>
   <form id="signinForm" class="sbox" novalidate>
-    <div class="logo">T57</div>
-    <h1>Trattoria 57 Dashboard</h1>
+    <img class="logo big" src="img/icon-192.png" alt="Trattoria 57 Dashboard logo">
+    <h1>T57 Dashboard</h1>
     <p class="muted">Sign in with the restaurant's dashboard login. The dashboard only reads figures from the till. It never changes anything.</p>
     <label>Email<input id="email" type="email" autocomplete="username" required></label>
     <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
@@ -32,7 +36,7 @@
 <!-- dashboard -->
 <div id="app" class="app" hidden>
   <nav class="rail" aria-label="Screens">
-    <div class="brand"><div class="logo">T57</div><div><b>Trattoria 57</b><small>Dashboard</small></div></div>
+    <div class="brand"><img class="logo" src="img/icon-192.png" alt=""><div><b>T57</b><small>Dashboard</small></div></div>
     <button class="nav on" data-view="overview">Overview</button>
     <button class="nav" data-view="sales">Sales &amp; menu</button>
     <button class="nav" data-view="staff">Staff &amp; bookings</button>
