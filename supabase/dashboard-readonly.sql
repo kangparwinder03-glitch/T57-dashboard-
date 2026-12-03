@@ -10,6 +10,8 @@
 --   * If lockdown.sql is ever re-run, dashboard logins could then also read the full table (still never write).
 --     Running this file again afterwards doesn't undo that; tell Claude and it'll give you a one-line fix.
 --   * It does NOT change the till, the tablets, the QR menu or any existing login.
+--   * Devices screen: it can also read the printer lights, the till computer's check-in (time and name only)
+--     and the tablets' check-ins. If you ran an older copy of this file, run this one again once.
 --
 -- BEFORE running this:
 --   1. Supabase → Authentication → Users → "Add user" → "Create new user".
@@ -76,11 +78,14 @@ create or replace view public.t57_dash_docs with (security_barrier = true) as
       when 'tickets' then data - 'pname' - 'pphone' - 'payNote'
       when 'staff'   then jsonb_build_object('name', data -> 'name')
       when 'plan23'  then public.t57_dash_plan(data)
+      -- the till computer: only when it last checked in, its name and when it shut down (not its network addresses)
+      when 'hub'     then jsonb_strip_nulls(jsonb_build_object('at', data -> 'at', 'off', data -> 'off', 'name', data -> 'name'))
       else data end as data,
     updated_at,
     data ->> 'date' as day          -- lets the dashboard ask for a date range using the till's date index
   from public.t57_docs
-  where (coll in ('tickets', 'plan23', 'staff', 'shifts') or (coll = 'settings' and id = 'menu'))
+  where (coll in ('tickets', 'plan23', 'staff', 'shifts', 'printers', 'devices')
+         or (coll = 'settings' and id = 'menu') or (coll = 'hub' and id = 'main'))
     and ((select public.t57_dash_ok()) or (select public.t57_ok()));
 revoke all on public.t57_dash_docs from public, anon, authenticated;
 grant select on public.t57_dash_docs to authenticated;

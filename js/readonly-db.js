@@ -15,7 +15,7 @@ const SUPA_KEY="sb_publishable_Hix2EgA_xpjxMYFvmarVIQ_Hj0qx3YM";   // public "pu
 // Read from the read-only window (supabase/dashboard-readonly.sql) when it exists; otherwise the main table.
 const VIEW="t57_dash_docs",BASE="t57_docs";
 let TABLE=null;
-const READABLE=new Set(["tickets","plan23","settings","staff","shifts"]);
+const READABLE=new Set(["tickets","plan23","settings","staff","shifts","printers","hub","devices"]);
 const PAGE=1000;                  // rows per request, keeps load light during service
 const AUTH_KEY="t57dash-auth";     // only the refresh token is kept on this device
 
@@ -112,7 +112,15 @@ const db={
   // newest change to any ticket (a few bytes): used to refresh only when something changed
   lastChange:()=>table().then(()=>req("GET","/rest/v1/"+TABLE,{query:[["coll","eq.tickets"],["select","updated_at"],["order","updated_at.desc"],["limit","1"]]})
     .then(r=>r[0]?r[0].updated_at:"")),
-  usingSafeLogin:()=>TABLE===VIEW
+  usingSafeLogin:()=>TABLE===VIEW,
+  // Devices screen: the printers' and the till computer's check-ins (a few small rows).
+  // The computer's network addresses aren't asked for: only when it last checked in, its name and whether it shut down.
+  devices:async()=>{
+    const [pr,hub,tabs]=await Promise.all([
+      readAll("printers",sel(["at","ok","msg","off","down","paper","dev","copies"]),[]),
+      readAll("hub",sel(["at","off","name"]),[["id","eq.main"]]),
+      readAll("devices",sel(["at","name","mode","ver","off"]),[]).catch(()=>null)]);   // tablets: only once the till app checks in
+    return {printers:pr,hub:hub[0]||null,tablets:tabs}}
 };
 
 // the till's booking layout (bookings / b:<table> / q:<id> later bookings / done / d:<key>) boiled down to
