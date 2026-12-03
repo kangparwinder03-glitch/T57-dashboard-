@@ -217,11 +217,11 @@ function renderDevices(){
   const P={};D.printers.forEach(p=>P[p.id]=p);
   const prn=["kitchen","bar","till"].filter(k=>P[k]||k!=="till").map(k=>[k,P[k],prnLight(P[k])]);
   const hub=hubLight(D.hub);
-  const tabs=(D.tablets||[]).map(t=>[t,tabLight(t)]).sort((a,b)=>(a[0].name||a[0].id).localeCompare(b[0].name||b[0].id));
+  const tabs=(D.tablets||[]).filter(t=>Date.now()-(+t.at||0)<7*864e5).map(t=>[t,tabLight(t)]).sort((a,b)=>(a[0].name||a[0].id).localeCompare(b[0].name||b[0].id));
   const all=[...prn.map(x=>x[2]),hub,...tabs.map(x=>x[1])],bad=all.filter(x=>x[0]==="red"||x[0]==="amber").length;
   const dot=$("devDot");if(dot)dot.hidden=!bad;
   let tabBody;
-  if(D.tablets===null||!tabs.length)tabBody=`<p class="empty">The tablets don't report in yet. Once the till app has its tablet check-in, each tablet shows here with a green or red light.</p>`;
+  if(D.tablets===null||!tabs.length)tabBody=`<p class="empty">The tablets don't report in yet. Once the till app has its tablet check-in (version 72 or newer), each tablet shows here with a green or red light. A device not seen for a week drops off the list.</p>`;
   else tabBody=tabs.map(([t,l])=>dev(t.name||"Tablet "+t.id.slice(0,4),[TAB_MODE[t.mode]||t.mode,t.ver?"app v"+t.ver:""].filter(Boolean).join(" · "),l)).join("");
   el.innerHTML=`<div class="grid">
     ${kpi("c12 "+(bad?"warn":"hero"),"Devices",bad?esc(bad+" "+(bad===1?"needs":"need")+" a look"):"All OK",esc(`${prn.length} printers · the till computer${tabs.length?" · "+tabs.length+" "+(tabs.length===1?"tablet":"tablets"):""} · checks again every 30 seconds`))}
