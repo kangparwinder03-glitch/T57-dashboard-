@@ -15,7 +15,7 @@ const dShort=k=>new Date(k+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric
 const BAR_SECTIONS=new Set(["Soft Drinks","Beer & Cider","Wine","Prosecco & Spritz","Spirits","Gin","Mixers","Shots","Hot Drinks"]);
 const dq={text:"",unsold:false,where:"all"};   // Every dish: search, show unsold, eat-in/takeaway filter
 const st={kind:"day",key:RP.todayKey(),view:"overview",data:null,loading:false,last:"",seq:0};
-try{const v=JSON.parse(localStorage.getItem("t57dash-ui")||"{}");if(["day","week","month"].includes(v.kind))st.kind=v.kind;if(["overview","dishes","sales","staff"].includes(v.view))st.view=v.view}catch(_){}
+try{const v=JSON.parse(localStorage.getItem("t57dash-ui")||"{}");if(["day","week","month"].includes(v.kind))st.kind=v.kind;if(["overview","dishes","sales","staff","devices"].includes(v.view))st.view=v.view}catch(_){}
 const saveUi=()=>{try{localStorage.setItem("t57dash-ui",JSON.stringify({kind:st.kind,view:st.view}))}catch(_){}};
 
 // ---------- sign in ----------
@@ -24,7 +24,7 @@ $("signinForm").addEventListener("submit",async ev=>{ev.preventDefault();const b
   try{await DB.signIn($("email").value.trim(),$("password").value);$("password").value="";start()}
   catch(e){showSignin(e.status===400||e.status===401?"That email or password isn't right.":"Couldn't reach the database. Check the internet and try again.")}
   finally{b.disabled=false;b.textContent="Sign in"}});
-$("signout").addEventListener("click",()=>{DB.signOut();st.data=null;$("view").innerHTML="";showSignin("")});
+$("signout").addEventListener("click",()=>{DB.signOut();st.data=null;dv.data=null;$("view").innerHTML="";showSignin("")});
 
 // ---------- controls ----------
 document.querySelectorAll("[data-kind]").forEach(b=>b.addEventListener("click",()=>{st.kind=b.dataset.kind;saveUi();load()}));
@@ -71,6 +71,8 @@ const dish=x=>[x.n,x.q,x.q+" · "+money(x.v),x.en&&x.en!==x.n?x.en:""];
 // ---------- screens ----------
 function render(){
   document.querySelectorAll("[data-view]").forEach(b=>b.classList.toggle("on",b.dataset.view===st.view));
+  document.querySelector(".top").classList.toggle("nodate",st.view==="devices");
+  if(st.view==="devices"){renderDevices();return}
   const D=st.data;if(!D)return;const R=D.R;
   $("stamp").textContent="Updated "+new Date(D.loadedAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
   const cmp=st.kind==="day"?"same day last week":"last "+st.kind;
@@ -180,7 +182,69 @@ function wireDishes(){
     setTimeout(()=>{const b=$("dcopy");if(b)b.textContent="Copy list"},2000)});
 }
 
+// ---------- Devices: printers, till computer, tablets ----------
+// Same rules as the till's printer lights: printers check in once a minute, the computer every 2 minutes.
+const PRN_STALE=180000,HUB_STALE=330000,TAB_STALE=180000;
+const dv={data:null,err:"",busy:false};
+const ago=ms=>{const m=Math.round(ms/60000);if(m<1)return "just now";if(m<60)return m+" min ago";const h=Math.round(m/60);if(h<48)return h+" h ago";return Math.round(h/24)+" days ago"};
+const clock=t=>{const d=new Date(t),today=new Date().toDateString()===d.toDateString();
+  return (today?"":d.toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"})+" ")+d.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})};
+const PRN_NAME={kitchen:"Kitchen printer",bar:"Bar printer",till:"Till (receipt) printer"};
+const TAB_MODE={manager:"Manager",waiter:"Waiter",kitchen:"Kitchen",bar:"Bar",till:"Till",floor:"Floor"};
+// -> [colour, short state, line under it]
+function prnLight(p){if(!p)return ["grey","Never checked in","No tablet or computer has printed for this station yet."];
+  const age=Date.now()-(+p.at||0),last="Last check-in "+ago(age);
+  if(p.off)return ["red","Printing switched off",(p.msg&&p.msg!=="Printing switched off"?p.msg+" · ":"")+clock(+p.at||0)];
+  if(age>PRN_STALE)return ["red","Not heard from","Last check-in "+ago(age)+". Check the printer tablet or computer is on and its printing app is open."];
+  if(p.down)return ["red","Printer off or out of range",(p.msg||"Is the printer switched on?")+" · "+last];
+  if(p.ok===false)return ["amber","Last print failed",(p.msg||"Check paper and power")+" · "+last];
+  return ["green","On, printing OK",last]}
+function hubLight(h){if(!h||!(+h.at||+h.off))return ["grey","Never checked in","The till computer's Trattoria 57 app hasn't reported in yet."];
+  const at=+h.at||0,off=+h.off||0;
+  if(!at&&off)return ["red","App closed or computer off","Shut down at "+clock(off)];
+  const age=Date.now()-at;
+  if(age>HUB_STALE)return ["red","Not heard from","Last check-in "+ago(age)+". Check the computer is on and connected to the internet."];
+  return ["green","On and connected","Last check-in "+ago(age)]}
+function tabLight(t){const age=Date.now()-(+t.at||0);
+  if(t.off)return ["red","App closed",clock(+t.at||0)];
+  if(age>TAB_STALE)return ["red","Not heard from","Last seen "+clock(+t.at||0)+" ("+ago(age)+")"];
+  return ["green","On and connected","Last check-in "+ago(age)]}
+const dev=(name,sub,[c,state,line])=>`<div class="dev"><i class="lt ${c}" aria-hidden="true"></i><div><b>${esc(name)}</b>${sub?`<small>${esc(sub)}</small>`:""}</div><div class="ds"><span class="st ${c}">${esc(state)}</span><small>${esc(line)}</small></div></div>`;
+function renderDevices(){
+  const el=$("view"),D=dv.data;
+  if(!D){el.innerHTML=dv.err?`<p class="banner">${esc(dv.err)}</p>`:`<p class="loading">Checking devices…</p>`;if(!dv.busy)loadDevices();return}
+  $("stamp").textContent="Checked "+new Date(D.loadedAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
+  const P={};D.printers.forEach(p=>P[p.id]=p);
+  const prn=["kitchen","bar","till"].filter(k=>P[k]||k!=="till").map(k=>[k,P[k],prnLight(P[k])]);
+  const hub=hubLight(D.hub);
+  const tabs=(D.tablets||[]).map(t=>[t,tabLight(t)]).sort((a,b)=>(a[0].name||a[0].id).localeCompare(b[0].name||b[0].id));
+  const all=[...prn.map(x=>x[2]),hub,...tabs.map(x=>x[1])],bad=all.filter(x=>x[0]==="red"||x[0]==="amber").length;
+  const dot=$("devDot");if(dot)dot.hidden=!bad;
+  let tabBody;
+  if(D.tablets===null||!tabs.length)tabBody=`<p class="empty">The tablets don't report in yet. Once the till app has its tablet check-in, each tablet shows here with a green or red light.</p>`;
+  else tabBody=tabs.map(([t,l])=>dev(t.name||"Tablet "+t.id.slice(0,4),[TAB_MODE[t.mode]||t.mode,t.ver?"app v"+t.ver:""].filter(Boolean).join(" · "),l)).join("");
+  el.innerHTML=`<div class="grid">
+    ${kpi("c12 "+(bad?"warn":"hero"),"Devices",bad?esc(bad+" "+(bad===1?"needs":"need")+" a look"):"All OK",esc(`${prn.length} printers · the till computer${tabs.length?" · "+tabs.length+" "+(tabs.length===1?"tablet":"tablets"):""} · checks again every 30 seconds`))}
+    ${card("c6","Printers",prn.map(([k,p,l])=>dev(PRN_NAME[k],p?[p.dev?"printed by "+p.dev:"",p.paper,+p.copies>1?p.copies+" copies of each order":""].filter(Boolean).join(" · "):"",l)).join(""))}
+    ${card("c6","Main computer",dev(D.hub&&D.hub.name?D.hub.name:"Till computer","Trattoria 57 for Windows",hub)+
+      `<p class="muted dnote">Green means the computer is on, the Trattoria 57 app is running and it can reach the internet.</p>`)}
+    ${card("c12","Tablets",tabBody)}
+  </div>
+  <p class="muted" style="margin-top:18px;font-size:13px">These are the same check-ins as the printer lights on the till. A printer shows green when the tablet or computer that prints for it can reach it. If nothing at all shows here but the till's lights are working, run the updated <code>supabase/dashboard-readonly.sql</code> once.</p>`;
+}
+async function loadDevices(){
+  if(dv.busy)return;dv.busy=true;
+  try{const d=await DB.devices();d.loadedAt=Date.now();dv.data=d;dv.err=""}
+  catch(e){if(e.status===401){dv.busy=false;showSignin("Please sign in again.");return}
+    if(!dv.data)dv.err="Couldn't check the devices. Check the internet. It'll try again in 30 seconds."}
+  finally{dv.busy=false}
+  if(st.view==="devices"&&!$("app").hidden)renderDevices();
+}
+// every 30s while the Devices screen is open; every 5 min otherwise, so the red dot on "Devices" stays right
+setInterval(()=>{if(document.hidden||!DB.email())return;
+  if(st.view==="devices"||!dv.data||Date.now()-dv.data.loadedAt>300000)loadDevices()},30000);
+
 // ---------- start ----------
-function start(){$("signin").hidden=true;$("app").hidden=false;$("who").textContent=DB.email()||"";load()}
+function start(){$("signin").hidden=true;$("app").hidden=false;$("who").textContent=DB.email()||"";load();loadDevices()}
 DB.resume().then(ok=>ok?start():showSignin(""));
 })();

@@ -17,6 +17,7 @@ Use a Supabase login of the restaurant's. The safest one is a **dashboard-only l
 ## Files
 
 - `index.html`, `style.css`, `js/app.js`: the screens
+- **Devices** screen: green / red lights for the kitchen, bar and till printers, the till computer and the tablets. It reads the same check-ins as the till's printer lights (`printers`, `hub/main`, and `devices` once tablets check in), every 30 seconds while it's open and every 5 minutes otherwise. With the dashboard-only login, run the updated `supabase/dashboard-readonly.sql` once so it can read them.
 - `js/report.js`: the figures (a copy of the till's report maths)
 - `js/readonly-db.js`: read-only access to the database
 - `js/till-menu.js`: the till's menu sections, generated. After the till's menu code changes, run `node tools/sync-menu.mjs path/to/Trattoria-57/docs/index.html`
