@@ -10,6 +10,10 @@ Sales and business figures for Trattoria 57, read live from the till's database.
 
 The figures use the same maths as the till's End of Day Report (`buildReport` in the till's `docs/index.html`).
 
+## All time
+
+The All time screen ranks every menu item from most to least ordered since the till's first order, with 0 for items never ordered. Each finished day is counted once, and its dish totals (counts only, no customer details) are saved in the browser on that device. Past days are never downloaded again, and they stay counted on that device even if old orders are later cleared from the till. A new device counts everything once on first open.
+
 ## Signing in
 
 Use a Supabase login of the restaurant's. The safest one is a **dashboard-only login** made with `supabase/dashboard-readonly.sql`. It can read figures but can't save anything, and it can't see customer names, phone numbers or staff PINs. The instructions are at the top of that file.

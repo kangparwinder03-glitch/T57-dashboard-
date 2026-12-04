@@ -15,7 +15,7 @@ const dShort=k=>new Date(k+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric
 const BAR_SECTIONS=new Set(["Soft Drinks","Beer & Cider","Wine","Prosecco & Spritz","Spirits","Gin","Mixers","Shots","Hot Drinks"]);
 const dq={text:"",unsold:false,where:"all"};   // Every dish: search, show unsold, eat-in/takeaway filter
 const st={kind:"day",key:RP.todayKey(),view:"overview",data:null,loading:false,last:"",seq:0};
-try{const v=JSON.parse(localStorage.getItem("t57dash-ui")||"{}");if(["day","week","month"].includes(v.kind))st.kind=v.kind;if(["overview","dishes","sales","staff"].includes(v.view))st.view=v.view}catch(_){}
+try{const v=JSON.parse(localStorage.getItem("t57dash-ui")||"{}");if(["day","week","month"].includes(v.kind))st.kind=v.kind;if(["overview","dishes","alltime","sales","staff"].includes(v.view))st.view=v.view}catch(_){}
 const saveUi=()=>{try{localStorage.setItem("t57dash-ui",JSON.stringify({kind:st.kind,view:st.view}))}catch(_){}};
 
 // ---------- sign in ----------
@@ -45,7 +45,7 @@ async function load(quiet){
   document.querySelectorAll("[data-kind]").forEach(b=>b.classList.toggle("on",b.dataset.kind===st.kind));
   $("plabel").textContent=label();const P=RP.periodRange(st.kind,st.key);$("next").disabled=P.e>=RP.todayKey();
   if(!quiet){st.data=null;$("view").innerHTML=`<p class="loading">Loading ${esc(label().toLowerCase())}…</p>`}
-  try{const d=await RP.loadPeriod(DB,st.kind,st.key);if(my!==st.seq)return;st.data=d;$("msg").hidden=true;render()}
+  try{const d=await RP.loadPeriod(DB,st.kind,st.key);if(my!==st.seq)return;st.data=d;$("msg").hidden=true;if(!(quiet&&st.view==="alltime"))render()}
   catch(e){if(my!==st.seq)return;if(e.status===401){showSignin("Please sign in again.");return}
     if(e.status===403||/permission|denied|RLS/i.test(e.message||"")){banner("This login isn't allowed to read the restaurant's figures. Check it's the dashboard login.");if(!quiet)$("view").innerHTML="";return}
     banner("Couldn't load the figures. Check the internet. It'll try again in a minute.");if(!quiet)$("view").innerHTML=""}
@@ -71,6 +71,8 @@ const dish=x=>[x.n,x.q,x.q+" · "+money(x.v),x.en&&x.en!==x.n?x.en:""];
 // ---------- screens ----------
 function render(){
   document.querySelectorAll("[data-view]").forEach(b=>b.classList.toggle("on",b.dataset.view===st.view));
+  $("top").hidden=st.view==="alltime";
+  if(st.view==="alltime"){renderAllTime();return}
   const D=st.data;if(!D)return;const R=D.R;
   $("stamp").textContent="Updated "+new Date(D.loadedAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
   const cmp=st.kind==="day"?"same day last week":"last "+st.kind;
@@ -150,6 +152,56 @@ function render(){
   $("view").innerHTML=h;
   if(st.view==="dishes")wireDishes();
 }
+
+// ---------- All time: every menu item, most to least ordered ----------
+const at={data:null,busy:false,at:0,text:"",show:"all"};
+async function loadAllTime(fresh){
+  if(at.busy)return;at.busy=true;
+  if(!at.data)$("view").innerHTML=`<p class="loading" id="atload">Counting every order since the till started…</p>`;
+  try{at.data=await RP.loadAllTime(DB,(i,n)=>{const el=$("atload");if(el)el.textContent=`Counting every order since the till started… ${Math.round(i/n*100)}%`},fresh);at.at=Date.now();$("msg").hidden=true}
+  catch(e){if(e.status===401){at.busy=false;showSignin("Please sign in again.");return}banner("Couldn't load the all-time figures. Check the internet and try again.")}
+  at.busy=false;if(st.view==="alltime")renderAllTime();
+}
+function renderAllTime(){
+  const A=at.data;
+  if(!A){loadAllTime(false);return}
+  if(Date.now()-at.at>120000&&!at.busy)loadAllTime(false);   // today's orders move on: recount today (past days are kept)
+  const dishes=A.rows.filter(r=>!r.addon&&!/^Sauce:/i.test(r.n));
+  const sold=dishes.filter(r=>r.q>0),never=dishes.filter(r=>r.onMenu&&r.q===0);
+  const totQ=A.rows.reduce((a,r)=>a+r.q,0);
+  const fmtD=k=>k?new Date(k+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"}):"—";
+  const best=l=>l.find(r=>r.q>0);const bf=best(dishes.filter(r=>!r.bar)),bd=best(dishes.filter(r=>r.bar));
+  $("view").innerHTML=`<div class="top"><h1 class="ath">All time</h1><span class="muted">Every order since ${esc(fmtD(A.first))}, counted up to now. It keeps adding up and never resets.</span></div>
+    <div class="grid">
+      ${kpi("c3","Items ordered, all time",totQ.toLocaleString("en-GB"),A.days+" days of trading")}
+      ${kpi("c3","Best selling food",bf?esc(bf.q.toLocaleString("en-GB")):"—",bf?esc(bf.n):"")}
+      ${kpi("c3","Best selling drink",bd?esc(bd.q.toLocaleString("en-GB")):"—",bd?esc(bd.n):"")}
+      ${kpi("c3","Never ordered",never.length,"menu items still at 0")}
+      <section class="card c12"><div class="dbar">
+        <input id="asearch" type="search" placeholder="Find a dish or drink" value="${esc(at.text)}" aria-label="Find a dish or drink">
+        <div class="seg" role="group" aria-label="Show">${[["all","Everything"],["food","Food"],["drink","Drinks"]].map(([k,t])=>`<button data-as="${k}" class="${at.show===k?"on":""}">${t}</button>`).join("")}</div>
+        <button class="btn ghost" id="acopy">Copy list</button>
+      </div><div id="atable"></div>
+      <p class="muted" style="font-size:13px;margin:10px 0 0">Ranked by how many were ordered. English names and extra large are counted with the dish. Dishes inside deals count too. Voided items and training orders don't.
+      ${A.saved?"Finished days are saved on this device, so they stay counted even if old orders are ever cleared from the till.":"This device couldn't save the totals, so they'll be counted again next time."}
+      <button class="link" id="arecount">Count everything again</button></p></section>
+    </div>`;
+  drawAllTime();
+  $("asearch").addEventListener("input",e=>{at.text=e.target.value;drawAllTime()});
+  document.querySelectorAll("[data-as]").forEach(b=>b.addEventListener("click",()=>{at.show=b.dataset.as;document.querySelectorAll("[data-as]").forEach(x=>x.classList.toggle("on",x===b));drawAllTime()}));
+  $("arecount").addEventListener("click",()=>{at.data=null;loadAllTime(true)});
+  $("acopy").addEventListener("click",async()=>{const t=["Rank\tDish\tSection\tOrdered\tTakeaway\tSales"];atRows().forEach((r,i)=>t.push([r.rank,r.n,r.cat,r.q,r.tk,r.v.toFixed(2)].join("\t")));
+    try{await navigator.clipboard.writeText(t.join("\n"));$("acopy").textContent="Copied ✓"}catch(_){$("acopy").textContent="Couldn't copy"}
+    setTimeout(()=>{const b=$("acopy");if(b)b.textContent="Copy list"},2000)});
+}
+function atRows(){const q=at.text.trim().toLowerCase();let rank=0,prev=null;
+  return at.data.rows.map(r=>{if(r.q!==prev){rank++;prev=r.q}return Object.assign({},r,{rank})})
+    .filter(r=>(at.show==="all"||(at.show==="drink")===r.bar)&&(!q||r.n.toLowerCase().includes(q)||(r.en||"").toLowerCase().includes(q)))}
+function drawAllTime(){const el=$("atable");if(!el)return;const list=atRows();
+  if(!list.length){el.innerHTML=`<p class="empty" style="padding:14px 0">Nothing matches that.</p>`;return}
+  el.innerHTML=`<div class="scroll"><table class="dt"><thead><tr><th class="n">#</th><th>Dish</th><th>Section</th><th class="n">Ordered</th><th class="n">Takeaway</th><th class="n">Sales</th></tr></thead><tbody>
+    ${list.map(r=>`<tr class="${r.q?"":"zero"}"><td class="n">${r.rank}</td><td>${esc(r.n)}${r.en&&r.en!==r.n||!r.onMenu?`<small>${esc([r.en&&r.en!==r.n?r.en:"",r.onMenu?"":"not on the menu now"].filter(Boolean).join(" · "))}</small>`:""}</td><td>${esc(r.cat)}</td><td class="n"><b>${r.q.toLocaleString("en-GB")}</b></td><td class="n">${r.tk.toLocaleString("en-GB")}</td><td class="n">${esc(money(r.v))}</td></tr>`).join("")}
+  </tbody></table></div>`}
 
 // ---------- Every dish ----------
 function dishRows(){
