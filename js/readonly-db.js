@@ -4,7 +4,9 @@
 //  * Data requests are always GET (Supabase "select"). There is no insert, update, upsert, delete or rpc here.
 //  * The one POST is the Supabase sign-in (/auth/v1/token), which checks the password and hands back a key.
 //  * req() refuses anything else, so a mistake elsewhere in the dashboard can't write to the till's data.
-//  * Only the collections the dashboard needs can be read. Training data (train_*) and the guests list are refused.
+//  * Only the collections the dashboard needs can be read. Training data (train_*) is refused.
+//  * Customers (the till's guest profiles) are read for the Customers screen only, field by field: name, phone, email,
+//    birthday, visits, spend, what they order and whether they agreed to offers. Allergies and staff notes are never asked for.
 //  * Takeaway names and phone numbers (pname, pphone, payNote) are never asked for: tickets are fetched
 //    field by field, so they never leave the database.
 //
@@ -15,13 +17,16 @@ const SUPA_KEY="sb_publishable_Hix2EgA_xpjxMYFvmarVIQ_Hj0qx3YM";   // public "pu
 // Read from the read-only window (supabase/dashboard-readonly.sql) when it exists; otherwise the main table.
 const VIEW="t57_dash_docs",BASE="t57_docs";
 let TABLE=null;
-const READABLE=new Set(["tickets","plan23","settings","staff","shifts"]);
+const READABLE=new Set(["tickets","plan23","settings","staff","shifts","guests"]);
 const PAGE=1000;                  // rows per request, keeps load light during service
 const AUTH_KEY="t57dash-auth";     // only the refresh token is kept on this device
 
 // ticket fields the dashboard uses (everything except customer details)
 const TICKET_FIELDS=["date","tables","label","items","status","createdAt","closed","hold","qr","rejected","disc","discAmt",
   "pickup","walk","pno","covers","paid","byName","pays","tips","tko","discBy","paidAt","tSrv","station"];
+
+// guest profile fields the Customers screen uses (allergy and notes are left in the database)
+const GUEST_FIELDS=["name","phone","email","bday","visits","spend","items","last","ta","taSpend","lastTa","taOrders","web","created","updated","mkt","mktAt","mktHow"];
 
 let session=null;   // {access, refresh, exp, email}
 
@@ -94,7 +99,7 @@ function dayCache(fetchRange,dayOf){
     days.forEach(k=>{if(done.has(k))out.push(...done.get(k))});
     return out};
 }
-const slow=(fn,ms)=>{let at=0,v=null;return async()=>{if(v&&Date.now()-at<ms)return v;v=await fn();at=Date.now();return v}};
+const slow=(fn,ms)=>{let at=0,v=null;return async force=>{if(!force&&v&&Date.now()-at<ms)return v;v=await fn();at=Date.now();return v}};
 
 const db={
   signIn,signOut,resume,
@@ -108,6 +113,8 @@ const db={
   shifts:(a,b)=>readAll("shifts",sel(["staff","in","out","breaks"]),[["data->in","gte."+a],["data->in","lt."+b]]),
   // staff names only (no PINs)
   staff:slow(()=>readAll("staff","id,name:data->name",[]),600000),
+  // customers: the till's guest profiles (one per phone number), without allergies or notes. Re-read at most every 5 minutes.
+  guests:slow(()=>readAll("guests",sel(GUEST_FIELDS),[]).then(rows=>rows.map(r=>Object.assign({id:r.id},...GUEST_FIELDS.map(f=>r[f]!=null?{[f]:r[f]}:{})))),300000),
   menu:slow(()=>readAll("settings","id,data",[["id","eq.menu"]]).then(r=>r[0]?r[0].data:null),600000),
   // newest change to any ticket (a few bytes): used to refresh only when something changed
   lastChange:()=>table().then(()=>req("GET","/rest/v1/"+TABLE,{query:[["coll","eq.tickets"],["select","updated_at"],["order","updated_at.desc"],["limit","1"]]})

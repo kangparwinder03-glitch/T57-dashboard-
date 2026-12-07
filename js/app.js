@@ -15,7 +15,7 @@ const dShort=k=>new Date(k+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric
 const BAR_SECTIONS=new Set(["Soft Drinks","Beer & Cider","Wine","Prosecco & Spritz","Spirits","Gin","Mixers","Shots","Hot Drinks"]);
 const dq={text:"",unsold:false,where:"all"};   // Every dish: search, show unsold, eat-in/takeaway filter
 const st={kind:"day",key:RP.todayKey(),view:"overview",data:null,loading:false,last:"",seq:0};
-try{const v=JSON.parse(localStorage.getItem("t57dash-ui")||"{}");if(["day","week","month"].includes(v.kind))st.kind=v.kind;if(["overview","dishes","sales","staff"].includes(v.view))st.view=v.view}catch(_){}
+try{const v=JSON.parse(localStorage.getItem("t57dash-ui")||"{}");if(["day","week","month"].includes(v.kind))st.kind=v.kind;if(["overview","dishes","sales","staff","customers"].includes(v.view))st.view=v.view}catch(_){}
 const saveUi=()=>{try{localStorage.setItem("t57dash-ui",JSON.stringify({kind:st.kind,view:st.view}))}catch(_){}};
 
 // ---------- sign in ----------
@@ -24,7 +24,7 @@ $("signinForm").addEventListener("submit",async ev=>{ev.preventDefault();const b
   try{await DB.signIn($("email").value.trim(),$("password").value);$("password").value="";start()}
   catch(e){showSignin(e.status===400||e.status===401?"That email or password isn't right.":"Couldn't reach the database. Check the internet and try again.")}
   finally{b.disabled=false;b.textContent="Sign in"}});
-$("signout").addEventListener("click",()=>{DB.signOut();st.data=null;$("view").innerHTML="";showSignin("")});
+$("signout").addEventListener("click",()=>{DB.signOut();st.data=null;cs.list=null;cs.err="";$("view").innerHTML="";showSignin("")});
 
 // ---------- controls ----------
 document.querySelectorAll("[data-kind]").forEach(b=>b.addEventListener("click",()=>{st.kind=b.dataset.kind;saveUi();load()}));
@@ -44,7 +44,7 @@ async function load(quiet){
   const my=++st.seq;
   document.querySelectorAll("[data-kind]").forEach(b=>b.classList.toggle("on",b.dataset.kind===st.kind));
   $("plabel").textContent=label();const P=RP.periodRange(st.kind,st.key);$("next").disabled=P.e>=RP.todayKey();
-  if(!quiet){st.data=null;$("view").innerHTML=`<p class="loading">Loading ${esc(label().toLowerCase())}…</p>`}
+  if(!quiet){st.data=null;if(st.view!=="customers")$("view").innerHTML=`<p class="loading">Loading ${esc(label().toLowerCase())}…</p>`}
   try{const d=await RP.loadPeriod(DB,st.kind,st.key);if(my!==st.seq)return;st.data=d;$("msg").hidden=true;render()}
   catch(e){if(my!==st.seq)return;if(e.status===401){showSignin("Please sign in again.");return}
     if(e.status===403||/permission|denied|RLS/i.test(e.message||"")){banner("This login isn't allowed to read the restaurant's figures. Check it's the dashboard login.");if(!quiet)$("view").innerHTML="";return}
@@ -71,6 +71,8 @@ const dish=x=>[x.n,x.q,x.q+" · "+money(x.v),x.en&&x.en!==x.n?x.en:""];
 // ---------- screens ----------
 function render(){
   document.querySelectorAll("[data-view]").forEach(b=>b.classList.toggle("on",b.dataset.view===st.view));
+  document.querySelector(".top").classList.toggle("nodate",st.view==="customers");
+  if(st.view==="customers"){renderCustomers();return}
   const D=st.data;if(!D)return;const R=D.R;
   $("stamp").textContent="Updated "+new Date(D.loadedAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
   const cmp=st.kind==="day"?"same day last week":"last "+st.kind;
@@ -146,7 +148,7 @@ function render(){
       ${card("c6","Takeaways and walk-ups",rows([["Takeaway orders",String(R.takeaways)],["Bar walk-up sales",money(R.byW["Bar walk-up"]||0)],["QR orders (customers' phones)",money(R.byW["QR (customers)"]||0)]]))}
     </div>`;
   }
-  h+=`<p class="muted" style="margin-top:18px;font-size:13px">Figures use the same maths as the till's End of Day Report. Training orders are left out. Customer names and phone numbers are never loaded.</p>`;
+  h+=`<p class="muted" style="margin-top:18px;font-size:13px">Figures use the same maths as the till's End of Day Report. Training orders are left out. Customer details are only loaded on the Customers screen.</p>`;
   $("view").innerHTML=h;
   if(st.view==="dishes")wireDishes();
 }
@@ -178,6 +180,107 @@ function wireDishes(){
     dishRows().forEach(([cat,l])=>{t.push("",cat);l.forEach(d=>t.push([d.n,d.q,d.in,d.tk,d.walk,d.v.toFixed(2)].join("\t")))});
     try{await navigator.clipboard.writeText(t.join("\n"));$("dcopy").textContent="Copied ✓"}catch(_){$("dcopy").textContent="Couldn't copy"}
     setTimeout(()=>{const b=$("dcopy");if(b)b.textContent="Copy list"},2000)});
+}
+
+// ---------- Customers (the till's guest profiles) ----------
+// One profile per phone number, kept by the till: booked guests when their bill is paid, website takeaways when placed,
+// and anyone staff add in 👤 Guest profiles. mkt: true = agreed to offers, false = said no or asked to stop.
+const cq={text:"",show:"all",sort:"visits",open:""};
+const cs={list:null,err:"",loading:false};
+const DAY=864e5;
+const custOf=g=>{const items=g.items&&typeof g.items==="object"?Object.entries(g.items).filter(([,n])=>+n>0).sort((a,b)=>b[1]-a[1]):[];
+  const visits=Math.max(0,+g.visits||0),ta=Math.max(0,+g.ta||0);
+  return {id:g.id,name:String(g.name||"").trim(),phone:String(g.phone||"").trim(),email:String(g.email||"").trim(),bday:/^\d\d-\d\d$/.test(g.bday||"")?g.bday:"",
+    visits,ta,times:visits+ta,spend:(+g.spend||0)+(+g.taSpend||0),eatSpend:+g.spend||0,taSpend:+g.taSpend||0,items,
+    last:[g.last,g.lastTa].filter(x=>typeof x==="string"&&/^\d{4}-\d\d-\d\d$/.test(x)).sort().pop()||"",
+    first:+g.created||0,web:!!g.web,mkt:g.mkt===true?"yes":g.mkt===false?"no":"",mktAt:g.mktAt||"",mktHow:String(g.mktHow||""),
+    orders:Array.isArray(g.taOrders)?g.taOrders.slice(0,10):[]}};
+const mobile=p=>{const d=String(p||"").replace(/\D/g,"");return /^(?:44|0)?7\d{9}$/.test(d)};
+const ago=k=>{if(!k)return "";const n=Math.round((new Date(RP.todayKey()+"T12:00:00")-new Date(k+"T12:00:00"))/DAY);return n<=0?"today":n===1?"yesterday":n<60?n+" days ago":Math.round(n/30)+" months ago"};
+const bdTxt=b=>b?b.slice(3)+"/"+b.slice(0,2):"";
+function bdIn(b){if(!b)return 999;const t=new Date(RP.todayKey()+"T12:00:00"),y=t.getFullYear();let d=new Date(y,+b.slice(0,2)-1,+b.slice(3),12);if(d<t)d=new Date(y+1,+b.slice(0,2)-1,+b.slice(3),12);return Math.round((d-t)/DAY)}
+const offerTag=c=>c.mkt==="yes"?`<span class="tag ok">Agreed</span>`:c.mkt==="no"?`<span class="tag no">Said no</span>`:`<span class="tag">Not asked</span>`;
+
+async function loadCustomers(force){
+  if(cs.loading)return;cs.loading=true;cs.err="";if(!cs.list)$("view").innerHTML=`<p class="loading">Loading customers…</p>`;
+  try{const rows=await DB.guests(force);cs.list=rows.map(custOf).filter(c=>c.name||c.phone||c.email)}
+  catch(e){if(e.status===401){cs.loading=false;showSignin("Please sign in again.");return}
+    cs.err=e.status===403||/permission|denied|RLS/i.test(e.message||"")?"This login can't read the customer list yet. Run the updated supabase/dashboard-readonly.sql once in Supabase (it's safe to run again).":"Couldn't load customers. Check the internet and try again."}
+  cs.loading=false;if(st.view==="customers")renderCustomers();
+}
+function custRows(){
+  const q=cq.text.trim().toLowerCase(),qd=q.replace(/\D/g,""),t=RP.todayKey();
+  let l=cs.list.filter(c=>!q||c.name.toLowerCase().includes(q)||c.email.toLowerCase().includes(q)||(qd.length>=3&&c.phone.replace(/\D/g,"").includes(qd))||c.items.some(([n])=>n.toLowerCase().includes(q)));
+  if(cq.show==="regular")l=l.filter(c=>c.times>=3);
+  else if(cq.show==="offers")l=l.filter(c=>c.mkt==="yes");
+  else if(cq.show==="away")l=l.filter(c=>c.last&&c.last<RP.addDays(t,-60));
+  else if(cq.show==="bday")l=l.filter(c=>bdIn(c.bday)<=30);
+  const by={visits:(a,b)=>b.times-a.times||b.spend-a.spend,spend:(a,b)=>b.spend-a.spend,last:(a,b)=>(b.last||"").localeCompare(a.last||""),
+    name:(a,b)=>(a.name||"~").localeCompare(b.name||"~"),bday:(a,b)=>bdIn(a.bday)-bdIn(b.bday)}[cq.show==="bday"?"bday":cq.sort];
+  return l.sort(by);
+}
+function renderCustomers(){
+  if(!cs.list){if(cs.err){$("view").innerHTML=`<p class="banner">${esc(cs.err)}</p><button class="btn ghost" id="cretry">Try again</button>`;$("cretry").onclick=()=>loadCustomers(true)}else loadCustomers();return}
+  const L=cs.list,yes=L.filter(c=>c.mkt==="yes"),t=RP.todayKey();
+  const withEmail=L.filter(c=>c.email).length,withMob=L.filter(c=>mobile(c.phone)).length,regs=L.filter(c=>c.times>=3).length;
+  const top=L.slice().sort((a,b)=>b.times-a.times||b.spend-a.spend).filter(c=>c.times).slice(0,8);
+  const bds=L.filter(c=>bdIn(c.bday)<=14).sort((a,b)=>bdIn(a.bday)-bdIn(b.bday)).slice(0,8);
+  $("stamp").textContent="";
+  $("view").innerHTML=`${cs.err?`<p class="banner">${esc(cs.err)}</p>`:""}<div class="grid">
+    ${kpi("c3 hero","Customers",L.length,regs+(regs===1?" regular":" regulars")+" (3 or more times)")}
+    ${kpi("c3","With an email",withEmail,L.length?Math.round(withEmail/L.length*100)+"% of customers":"")}
+    ${kpi("c3","With a mobile number",withMob,L.length?Math.round(withMob/L.length*100)+"% of customers":"")}
+    ${kpi("c3","Agreed to offers",yes.length,yes.length?"you can send these offers":"nobody has been asked yet")}
+    ${card("c6","Best customers",top.length?bars(top.map(c=>[c.name||c.phone,c.times,c.times+"× · "+money0(c.spend),c.visits&&c.ta?c.visits+" eat-in, "+c.ta+" takeaway":c.ta?"takeaway":"eat-in"]),v=>v):empty("Nobody has come back yet."))}
+    ${card("c6","Birthdays in the next 2 weeks",bds.length?rows(bds.map(c=>{const n=bdIn(c.bday);return [c.name||c.phone,n===0?"today":n===1?"tomorrow":"in "+n+" days",bdTxt(c.bday)+(c.mkt==="yes"?" · agreed to offers":"")]})):empty("No birthdays saved in the next 2 weeks."))}
+    <section class="card c12"><div class="dbar">
+      <input id="csearch" type="search" placeholder="Find a name, phone, email or dish" value="${esc(cq.text)}" aria-label="Find a customer">
+      <div class="seg" role="group" aria-label="Show">${[["all","Everyone"],["regular","Regulars"],["offers","Agreed to offers"],["away","Not been for 2 months"],["bday","Birthdays"]].map(([k,x])=>`<button data-cs="${k}" class="${cq.show===k?"on":""}">${x}</button>`).join("")}</div>
+      <label class="sel">Sort <select id="csort">${[["visits","Most times"],["spend","Most spent"],["last","Last time in"],["name","Name"]].map(([k,x])=>`<option value="${k}"${cq.sort===k?" selected":""}>${x}</option>`).join("")}</select></label>
+      <button class="btn ghost" id="ccopy">Copy offers list</button>
+      <button class="btn ghost" id="cload" aria-label="Reload customers">Reload</button>
+    </div><div id="ctable"></div></section>
+    ${card("c12","Sending offers: the rules",`<ul class="rules">
+      <li><b>Copy offers list</b> copies only the customers who agreed to offers (name, email, mobile), ready to paste into your email or text service.</li>
+      <li>Only send offers to people marked <b>Agreed</b>. A phone number or email given for a booking or takeaway isn't permission to send offers on its own (UK GDPR and PECR rules).</li>
+      <li>Every email or text needs an easy way to stop, such as "Reply STOP" or an unsubscribe link. When someone asks to stop, take them off the list straight away.</li>
+      <li>Booking and order messages (confirmations, "your order is ready") are fine without agreeing, as long as they contain no offers.</li></ul>`)}
+  </div>`;
+  drawCustomers();wireCustomers();
+}
+function drawCustomers(){
+  const el=$("ctable");if(!el)return;const l=custRows();
+  if(!cs.list.length){el.innerHTML=`<p class="empty" style="padding:14px 0">No customers saved yet. They're added when a booked guest's bill is paid, when someone orders takeaway on the website, or when staff add one in 👤 Guest profiles on the till.</p>`;return}
+  if(!l.length){el.innerHTML=`<p class="empty" style="padding:14px 0">Nobody matches that.</p>`;return}
+  const shown=l.slice(0,300);
+  el.innerHTML=`<div class="scroll"><table class="dt ct"><thead><tr><th>Customer</th><th class="n">Times</th><th class="n">Eat-in</th><th class="n">Takeaway</th><th class="n">Spent</th><th>Usually has</th><th>Last time</th><th>Offers</th></tr></thead><tbody>
+    ${shown.map(c=>`<tr class="cr${cq.open===c.id?" open":""}" data-c="${esc(c.id)}" tabindex="0"><td><b>${esc(c.name||"No name")}</b><small>${esc([c.phone,c.email].filter(Boolean).join(" · "))}</small></td>
+      <td class="n"><b>${c.times}</b></td><td class="n">${c.visits}</td><td class="n">${c.ta}</td><td class="n">${esc(money(c.spend))}</td>
+      <td class="fav">${esc(c.items.slice(0,3).map(x=>x[0]).join(", ")||"—")}</td><td>${c.last?esc(dShort(c.last))+`<small>${esc(ago(c.last))}</small>`:"—"}</td><td>${offerTag(c)}</td></tr>
+      ${cq.open===c.id?`<tr class="more"><td colspan="8">${custMore(c)}</td></tr>`:""}`).join("")}
+  </tbody></table></div><p class="muted" style="font-size:13px;margin:10px 0 0">${l.length>shown.length?"Showing the first 300 of "+l.length+". Search to find others. ":l.length+" "+(l.length===1?"customer":"customers")+". "}Tap a customer to see everything they order. "Times" counts paid visits from bookings and takeaway orders.</p>`;
+}
+function custMore(c){
+  const it=c.items.slice(0,15);
+  return `<div class="cmore"><div><h4>Everything they order</h4>${it.length?`<div class="tags">${it.map(([n,q])=>`<span>${esc(n)} <b>×${+q}</b></span>`).join("")}</div>`:empty("Nothing saved yet.")}</div>
+    <div><h4>Details</h4>${rows([["Eat-in visits",c.visits+(c.eatSpend?" · "+money(c.eatSpend):"")],["Takeaway orders",c.ta+(c.taSpend?" · "+money(c.taSpend):"")],
+      ["Average spend",c.times?money(c.spend/c.times):"—"],["Birthday",bdTxt(c.bday)||"—"],["First saved",c.first?new Date(c.first).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}):"—"],
+      ["Offers",c.mkt==="yes"?"Agreed"+(c.mktAt?" on "+String(c.mktAt).slice(0,10):"")+(c.mktHow?" ("+c.mktHow+")":""):c.mkt==="no"?"Said no":"Not asked yet"]])}</div>
+    ${c.orders.length?`<div><h4>Recent takeaways</h4>${rows(c.orders.map(o=>[(o.d?dShort(o.d):"")+(o.pno?" · #"+o.pno:""),money(o.t),String(o.list||"")]))}</div>`:""}</div>`;
+}
+function wireCustomers(){
+  $("csearch").addEventListener("input",e=>{cq.text=e.target.value;drawCustomers()});
+  $("csort").addEventListener("change",e=>{cq.sort=e.target.value;drawCustomers()});
+  document.querySelectorAll("[data-cs]").forEach(b=>b.addEventListener("click",()=>{cq.show=b.dataset.cs;document.querySelectorAll("[data-cs]").forEach(x=>x.classList.toggle("on",x===b));drawCustomers()}));
+  const tog=e=>{const r=e.target.closest("tr.cr");if(!r)return;cq.open=cq.open===r.dataset.c?"":r.dataset.c;drawCustomers()};
+  $("ctable").addEventListener("click",tog);
+  $("ctable").addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();tog(e)}});
+  $("cload").addEventListener("click",()=>loadCustomers(true));
+  $("ccopy").addEventListener("click",async()=>{const b=$("ccopy"),ok=cs.list.filter(c=>c.mkt==="yes"&&(c.email||mobile(c.phone)));
+    if(!ok.length){b.textContent="Nobody has agreed yet";setTimeout(()=>{if($("ccopy"))$("ccopy").textContent="Copy offers list"},2500);return}
+    const t=["Name\tEmail\tMobile\tTimes\tLast time"].concat(ok.map(c=>[c.name,c.email,mobile(c.phone)?c.phone:"",c.times,c.last].join("\t")));
+    try{await navigator.clipboard.writeText(t.join("\n"));b.textContent="Copied "+ok.length+" ✓"}catch(_){b.textContent="Couldn't copy"}
+    setTimeout(()=>{if($("ccopy"))$("ccopy").textContent="Copy offers list"},2500)});
 }
 
 // ---------- start ----------

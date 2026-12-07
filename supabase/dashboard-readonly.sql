@@ -2,8 +2,10 @@
 --
 -- What this does:
 --   * Lets the logins you list below READ the restaurant's figures through a read-only window (t57_dash_docs).
---   * That window leaves out takeaway customers' names and phone numbers, guest names, phones and emails
---     on bookings, staff PINs, the guests list, and training data.
+--   * That window leaves out takeaway names and phone numbers on orders, guest names, phones and emails
+--     on bookings, staff PINs and training data.
+--   * It shows the guest profiles (👤 Guest profiles in the till) for the Customers screen: name, phone, email,
+--     birthday, visits, spend, favourite dishes and whether they agreed to offers. Allergies and notes are left out.
 --   * Dashboard logins can never save, change or delete anything. That holds even if lockdown.sql is run
 --     again later (re-running lockdown.sql adds every login to the restaurant list; the "no write" rules
 --     below still stop the dashboard ones).
@@ -76,11 +78,12 @@ create or replace view public.t57_dash_docs with (security_barrier = true) as
       when 'tickets' then data - 'pname' - 'pphone' - 'payNote'
       when 'staff'   then jsonb_build_object('name', data -> 'name')
       when 'plan23'  then public.t57_dash_plan(data)
+      when 'guests'  then data - 'allergy' - 'notes'
       else data end as data,
     updated_at,
     data ->> 'date' as day          -- lets the dashboard ask for a date range using the till's date index
   from public.t57_docs
-  where (coll in ('tickets', 'plan23', 'staff', 'shifts') or (coll = 'settings' and id = 'menu'))
+  where (coll in ('tickets', 'plan23', 'staff', 'shifts', 'guests') or (coll = 'settings' and id = 'menu'))
     and ((select public.t57_dash_ok()) or (select public.t57_ok()));
 revoke all on public.t57_dash_docs from public, anon, authenticated;
 grant select on public.t57_dash_docs to authenticated;
