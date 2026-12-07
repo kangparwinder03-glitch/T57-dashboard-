@@ -24,7 +24,7 @@ $("signinForm").addEventListener("submit",async ev=>{ev.preventDefault();const b
   try{await DB.signIn($("email").value.trim(),$("password").value);$("password").value="";start()}
   catch(e){showSignin(e.status===400||e.status===401?"That email or password isn't right.":"Couldn't reach the database. Check the internet and try again.")}
   finally{b.disabled=false;b.textContent="Sign in"}});
-$("signout").addEventListener("click",()=>{DB.signOut();st.data=null;cs.list=null;cs.err="";$("view").innerHTML="";showSignin("")});
+$("signout").addEventListener("click",()=>{DB.signOut();st.data=null;cs.list=null;cs.err="";cs.at=0;try{localStorage.removeItem("t57dash-customers")}catch(_){}$("view").innerHTML="";showSignin("")});
 
 // ---------- controls ----------
 document.querySelectorAll("[data-kind]").forEach(b=>b.addEventListener("click",()=>{st.kind=b.dataset.kind;saveUi();load()}));
@@ -190,7 +190,7 @@ function wireDishes(){
 // Records that share a phone number OR an email are the same customer.
 // Offers: mkt true = agreed, false = said no or asked to stop, missing = not asked yet.
 const cq={text:"",show:"all",sort:"times",open:""};
-const cs={list:null,err:"",loading:false,hint:""};
+const cs={list:null,err:"",loading:false,hint:"",at:0};
 const DAY=864e5;
 const normPh=p=>{const d=String(p||"").replace(/\D/g,"");return d.length>=7?d.slice(-10):""};
 const normEm=e=>{const v=String(e||"").trim().toLowerCase();return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)?v:""};
@@ -254,10 +254,18 @@ function buildCustomers(guests,tickets,bookers){
   }).filter(c=>c.name||c.phone||c.email);
 }
 
+// The customer list is pulled from the till once every 3 days (or when Reload is tapped) and kept on this device
+// until then, to keep data use low. Signing out deletes it from the device.
+const CUST_KEY="t57dash-customers",CUST_EVERY=3*DAY;
+function custSaved(){try{const v=JSON.parse(localStorage.getItem(CUST_KEY)||"null");
+  if(v&&Array.isArray(v.list)&&v.email===DB.email()&&Date.now()-v.at<CUST_EVERY&&v.at<=Date.now())return v}catch(_){}return null}
 async function loadCustomers(force){
-  if(cs.loading)return;cs.loading=true;cs.err="";if(!cs.list)$("view").innerHTML=`<p class="loading">Loading customers…</p>`;
+  if(cs.loading)return;
+  if(!force){const v=custSaved();if(v){cs.list=v.list;cs.at=v.at;cs.err="";cs.hint="";if(st.view==="customers")renderCustomers();return}}
+  cs.loading=true;cs.err="";if(!cs.list)$("view").innerHTML=`<p class="loading">Loading customers…</p>`;
   try{const [g,tk,bk]=await Promise.all([DB.guests(force),DB.takeaways(force),DB.bookers(force)]);
-    cs.list=buildCustomers(g,tk,bk);
+    cs.list=buildCustomers(g,tk,bk);cs.at=Date.now();
+    try{localStorage.setItem(CUST_KEY,JSON.stringify({at:cs.at,email:DB.email(),list:cs.list}))}catch(_){}
     cs.hint=DB.usingSafeLogin()&&!g.length&&!bk.length?"No customers came through. If you sign in with the dashboard-only login, run the updated supabase/dashboard-readonly.sql once in Supabase (it's safe to run again).":""}
   catch(e){if(e.status===401){cs.loading=false;showSignin("Please sign in again.");return}
     cs.err=e.status===403||/permission|denied|RLS/i.test(e.message||"")?"This login can't read the customer list yet. Run the updated supabase/dashboard-readonly.sql once in Supabase (it's safe to run again).":"Couldn't load customers. Check the internet and try again."}
@@ -281,7 +289,9 @@ function renderCustomers(){
   const top=L.slice().sort((a,b)=>b.times-a.times||b.spend-a.spend).filter(c=>c.times).slice(0,8);
   const bds=L.filter(c=>bdIn(c.bday)<=14).sort((a,b)=>bdIn(a.bday)-bdIn(b.bday)).slice(0,8);
   const how=c=>[c.came?c.came+" eat-in":"",c.ta?c.ta+" takeaway":""].filter(Boolean).join(", ");
-  $("stamp").textContent="";
+  if(!cs.err&&Date.now()-(cs.at||0)>=CUST_EVERY){loadCustomers();return}
+  {const nx=Math.max(0,Math.ceil(((cs.at||0)+CUST_EVERY-Date.now())/3600e3));
+   $("stamp").textContent=cs.at?"Customers updated "+new Date(cs.at).toLocaleString("en-GB",{weekday:"short",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"})+" · next update in "+(nx>=24?Math.round(nx/24)+(Math.round(nx/24)===1?" day":" days"):nx+(nx===1?" hour":" hours")):""}
   $("view").innerHTML=`${cs.err||cs.hint?`<p class="banner">${esc(cs.err||cs.hint)}</p>`:""}<div class="grid">
     ${kpi("c3 hero","Customers",L.length,regs+(regs===1?" regular":" regulars")+" (3 or more times)")}
     ${kpi("c3","With an email",withEmail,L.length?Math.round(withEmail/L.length*100)+"% of customers":"")}
@@ -294,7 +304,7 @@ function renderCustomers(){
       <div class="seg" role="group" aria-label="Show">${[["all","Everyone"],["regular","Regulars"],["offers","Agreed to offers"],["away","Not been for 2 months"],["bday","Birthdays"]].map(([k,x])=>`<button data-cs="${k}" class="${cq.show===k?"on":""}">${x}</button>`).join("")}</div>
       <label class="sel">Sort <select id="csort">${[["times","Most times"],["bookings","Most bookings"],["ta","Most takeaways"],["spend","Most spent"],["last","Last time in"],["name","Name"]].map(([k,x])=>`<option value="${k}"${cq.sort===k?" selected":""}>${x}</option>`).join("")}</select></label>
       <button class="btn ghost" id="ccopy">Copy offers list</button>
-      <button class="btn ghost" id="cload" aria-label="Reload customers">Reload</button>
+      <button class="btn ghost" id="cload" title="Pull the latest customers from the till now">Update now</button>
     </div><div id="ctable"></div></section>
     ${card("c12","Sending offers: the rules",`<ul class="rules">
       <li><b>Copy offers list</b> copies only the customers who agreed to offers (name, email, mobile), ready to paste into your email or text service.</li>

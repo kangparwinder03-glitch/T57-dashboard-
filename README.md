@@ -6,7 +6,7 @@ Sales and business figures for Trattoria 57, read live from the till's database.
 
 - `js/readonly-db.js` is the only code that talks to Supabase. It sends the sign-in, and after that it only makes plain reads (GET). Anything else is refused in code, and the page's security policy lets it talk to the restaurant's Supabase address only.
 - The sales screens never download customer names or phone numbers. Training data (`train_*`) isn't read.
-- The **Customers** screen loads only when it's opened, and at most every 5 minutes. It reads:
+- The **Customers** screen pulls customers from the till **once every 3 days** (or when **Update now** is tapped), and keeps that copy on the device in between. Signing out deletes it from the device. It reads:
   - every booking's lead guest: name, phone, email, date, party size and status (came, coming, no-show, cancelled). Walk-ins are left out.
   - every takeaway order with a name or phone, from the website or taken on the till: what they had and the total
   - the till's guest profiles (one per phone number): eat-in spend, favourites, birthday and whether they agreed to offers. Allergies and staff notes are never downloaded.
