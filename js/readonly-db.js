@@ -7,8 +7,8 @@
 //  * Only the collections the dashboard needs can be read. Training data (train_*) is refused.
 //  * Customers (the till's guest profiles) are read for the Customers screen only, field by field: name, phone, email,
 //    birthday, visits, spend, what they order and whether they agreed to offers. Allergies and staff notes are never asked for.
-//  * Takeaway names and phone numbers (pname, pphone, payNote) are never asked for: tickets are fetched
-//    field by field, so they never leave the database.
+//  * Tickets are fetched field by field. The sales screens never ask for takeaway names and phone numbers
+//    (pname, pphone); only the Customers screen does, for takeaway orders only. Payment notes are never asked for.
 //
 // Two-way sync later: add a separate writer module with its own checks. Don't add write calls to this file.
 (function(){
@@ -27,6 +27,9 @@ const TICKET_FIELDS=["date","tables","label","items","status","createdAt","close
 
 // guest profile fields the Customers screen uses (allergy and notes are left in the database)
 const GUEST_FIELDS=["name","phone","email","bday","visits","spend","items","last","ta","taSpend","lastTa","taOrders","web","created","updated","mkt","mktAt","mktHow"];
+
+// takeaway order fields the Customers screen uses (who ordered, what, and how much)
+const PICKUP_FIELDS=["date","pno","pname","pphone","items","discAmt","rejected","web"];
 
 let session=null;   // {access, refresh, exp, email}
 
@@ -115,6 +118,11 @@ const db={
   staff:slow(()=>readAll("staff","id,name:data->name",[]),600000),
   // customers: the till's guest profiles (one per phone number), without allergies or notes. Re-read at most every 5 minutes.
   guests:slow(()=>readAll("guests",sel(GUEST_FIELDS),[]).then(rows=>rows.map(r=>Object.assign({id:r.id},...GUEST_FIELDS.map(f=>r[f]!=null?{[f]:r[f]}:{})))),300000),
+  // customers: every takeaway order that has a name or phone (all days). Re-read at most every 5 minutes.
+  takeaways:slow(()=>readAll("tickets",sel(PICKUP_FIELDS),[["data->>pickup","eq.true"]]).then(rows=>rows
+    .filter(r=>r.pphone||r.pname).map(r=>Object.assign({id:r.id},...PICKUP_FIELDS.map(f=>r[f]!=null?{[f]:r[f]}:{})))),300000),
+  // customers: every booking's lead guest (name, phone, email), all days. Re-read at most every 5 minutes.
+  bookers:slow(()=>readAll("plan23","id,data",[]).then(rows=>rows.flatMap(r=>bookersOf(r.id,r.data))),300000),
   menu:slow(()=>readAll("settings","id,data",[["id","eq.menu"]]).then(r=>r[0]?r[0].data:null),600000),
   // newest change to any ticket (a few bytes): used to refresh only when something changed
   lastChange:()=>table().then(()=>req("GET","/rest/v1/"+TABLE,{query:[["coll","eq.tickets"],["select","updated_at"],["order","updated_at.desc"],["limit","1"]]})
@@ -139,6 +147,26 @@ function bookingsOf(d){
     .map(b=>({b:slim(b),at:+b.paidAt||0,key:String(+b.paidAt||0)+"_"+String(typeof b.label==="string"?b.label.slice(0,40):"").replace(/[^A-Za-z0-9+]/g,"")+"_"+String(b.g0||(Array.isArray(b.guests)&&b.guests[0]&&typeof b.guests[0].name==="string"&&b.guests[0].name.slice(0,60))||"").replace(/[^A-Za-z0-9]/g,"").slice(0,12)}))
     .sort((a,b)=>a.at-b.at).filter((x,i,a)=>i===0||x.key!==a[i-1].key).slice(-300).map(x=>x.b);
   return [...Object.values(tbl),...Object.values(later),...dn];
+}
+
+// every booking on a day's floor plan, boiled down to who booked: lead guest's name, phone and email, status and size.
+// Walk-ins aren't bookings and are left out. Finished bookings that appear twice (same paid time and phone) count once.
+function bookersOf(day,d){
+  if(!d||typeof d!=="object"||!/^\d{4}-\d\d-\d\d$/.test(day))return [];
+  const s=(v,n)=>typeof v==="string"?v.trim().slice(0,n):"";
+  const one=(b,done)=>{if(!b||typeof b!=="object"||b.walkin)return null;const g=Array.isArray(b.guests)&&b.guests[0]||{};
+    const r={day,name:s(b.nm,60)||s(g.name,60),phone:s(b.ph,30)||s(g.phone,30),email:s(b.em,80)||s(b.email,80),
+      status:["confirmed","noshow","cancelled","walkout"].includes(b.status)?b.status:"pending",size:Math.max(0,Math.min(60,Math.floor(+b.size)||0)),
+      done:!!done,paidAt:+b.paidAt||0,web:!!b.web};
+    return r.phone||r.email?r:null};
+  const tbl={},later={};
+  if(d.bookings&&typeof d.bookings==="object")for(const k in d.bookings)tbl[k]=d.bookings[k];
+  for(const k in d){if(k.startsWith("b:")){if(d[k]&&typeof d[k]==="object")tbl[k.slice(2)]=d[k];else delete tbl[k.slice(2)]}
+    else if(k.startsWith("q:")){if(d[k]&&typeof d[k]==="object")later[k]=d[k];else delete later[k]}}
+  const seen=new Set();
+  const dn=(Array.isArray(d.done)?d.done:[]).concat(Object.keys(d).filter(k=>k.startsWith("d:")).map(k=>d[k]))
+    .map(b=>one(b,true)).filter(Boolean).filter(r=>{const k=r.paidAt+"_"+(r.phone||r.email).replace(/\W/g,"");if(seen.has(k))return false;seen.add(k);return true});
+  return [...Object.values(tbl),...Object.values(later)].map(b=>one(b,false)).filter(Boolean).concat(dn);
 }
 
 window.T57DB=Object.freeze(db);

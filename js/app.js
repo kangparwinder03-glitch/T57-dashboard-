@@ -182,61 +182,117 @@ function wireDishes(){
     setTimeout(()=>{const b=$("dcopy");if(b)b.textContent="Copy list"},2000)});
 }
 
-// ---------- Customers (the till's guest profiles) ----------
-// One profile per phone number, kept by the till: booked guests when their bill is paid, website takeaways when placed,
-// and anyone staff add in 👤 Guest profiles. mkt: true = agreed to offers, false = said no or asked to stop.
-const cq={text:"",show:"all",sort:"visits",open:""};
-const cs={list:null,err:"",loading:false};
+// ---------- Customers ----------
+// Built from three things the till already saves:
+//  * every booking's lead guest (name, phone, email): how often they book, come, don't show or cancel
+//  * every takeaway order with a name or phone, from the website or taken on the till: how often and how much
+//  * the guest profiles (one per phone number): eat-in spend, favourites, birthday, offers agreement
+// Records that share a phone number OR an email are the same customer.
+// Offers: mkt true = agreed, false = said no or asked to stop, missing = not asked yet.
+const cq={text:"",show:"all",sort:"times",open:""};
+const cs={list:null,err:"",loading:false,hint:""};
 const DAY=864e5;
-const custOf=g=>{const items=g.items&&typeof g.items==="object"?Object.entries(g.items).filter(([,n])=>+n>0).sort((a,b)=>b[1]-a[1]):[];
-  const visits=Math.max(0,+g.visits||0),ta=Math.max(0,+g.ta||0);
-  return {id:g.id,name:String(g.name||"").trim(),phone:String(g.phone||"").trim(),email:String(g.email||"").trim(),bday:/^\d\d-\d\d$/.test(g.bday||"")?g.bday:"",
-    visits,ta,times:visits+ta,spend:(+g.spend||0)+(+g.taSpend||0),eatSpend:+g.spend||0,taSpend:+g.taSpend||0,items,
-    last:[g.last,g.lastTa].filter(x=>typeof x==="string"&&/^\d{4}-\d\d-\d\d$/.test(x)).sort().pop()||"",
-    first:+g.created||0,web:!!g.web,mkt:g.mkt===true?"yes":g.mkt===false?"no":"",mktAt:g.mktAt||"",mktHow:String(g.mktHow||""),
-    orders:Array.isArray(g.taOrders)?g.taOrders.slice(0,10):[]}};
+const normPh=p=>{const d=String(p||"").replace(/\D/g,"");return d.length>=7?d.slice(-10):""};
+const normEm=e=>{const v=String(e||"").trim().toLowerCase();return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)?v:""};
 const mobile=p=>{const d=String(p||"").replace(/\D/g,"");return /^(?:44|0)?7\d{9}$/.test(d)};
-const ago=k=>{if(!k)return "";const n=Math.round((new Date(RP.todayKey()+"T12:00:00")-new Date(k+"T12:00:00"))/DAY);return n<=0?"today":n===1?"yesterday":n<60?n+" days ago":Math.round(n/30)+" months ago"};
+const ago=k=>{if(!k)return "";const n=Math.round((new Date(RP.todayKey()+"T12:00:00")-new Date(k+"T12:00:00"))/DAY);
+  return n<0?"booked ahead":n===0?"today":n===1?"yesterday":n<60?n+" days ago":Math.round(n/30)+" months ago"};
 const bdTxt=b=>b?b.slice(3)+"/"+b.slice(0,2):"";
 function bdIn(b){if(!b)return 999;const t=new Date(RP.todayKey()+"T12:00:00"),y=t.getFullYear();let d=new Date(y,+b.slice(0,2)-1,+b.slice(3),12);if(d<t)d=new Date(y+1,+b.slice(0,2)-1,+b.slice(3),12);return Math.round((d-t)/DAY)}
 const offerTag=c=>c.mkt==="yes"?`<span class="tag ok">Agreed</span>`:c.mkt==="no"?`<span class="tag no">Said no</span>`:`<span class="tag">Not asked</span>`;
+const isDay=k=>typeof k==="string"&&/^\d{4}-\d\d-\d\d$/.test(k);
+
+// join everything into customers
+function buildCustomers(guests,tickets,bookers){
+  const parent={};const find=k=>{while(parent[k]!==k){parent[k]=parent[parent[k]];k=parent[k]}return k};
+  const link=keys=>{keys=keys.filter(Boolean);keys.forEach(k=>{if(!(k in parent))parent[k]=k});for(let i=1;i<keys.length;i++){const a=find(keys[0]),b=find(keys[i]);if(a!==b)parent[b]=a}return keys[0]};
+  const keysOf=(ph,em)=>[normPh(ph)&&"p:"+normPh(ph),normEm(em)&&"e:"+normEm(em)];
+  const recs=[];
+  guests.forEach(g=>{const k=link(keysOf(g.phone||g.id,g.email));if(k)recs.push({k,t:"g",g})});
+  // a takeaway order can be more than one ticket (kitchen and bar): same day and number
+  const orders={};
+  tickets.forEach(t=>{if(t.rejected||!isDay(t.date))return;const id=t.date+"_"+(t.pno||t.id);const o=orders[id]||(orders[id]={day:t.date,pno:t.pno||0,name:"",phone:"",web:false,total:0,items:{}});
+    o.name=o.name||String(t.pname||"").trim();o.phone=o.phone||String(t.pphone||"").trim();o.web=o.web||!!t.web;
+    (Array.isArray(t.items)?t.items:[]).forEach(x=>{if(!x||x.v||!x.n)return;const q=Math.max(1,Math.floor(+x.q)||1);o.total+=q*(Math.max(0,+x.p||0));o.items[x.n]=(o.items[x.n]||0)+q});
+    o.total-=Math.max(0,+t.discAmt||0)});
+  Object.values(orders).forEach(o=>{const k=link(keysOf(o.phone,""));if(k)recs.push({k,t:"o",o})});
+  bookers.forEach(b=>{const k=link(keysOf(b.phone,b.email));if(k)recs.push({k,t:"b",b})});
+  const groups={};recs.forEach(r=>{const k=find(r.k);(groups[k]=groups[k]||[]).push(r)});
+  const t=RP.todayKey();
+  return Object.entries(groups).map(([id,rs])=>{
+    const G=rs.filter(r=>r.t==="g").map(r=>r.g),O=rs.filter(r=>r.t==="o").map(r=>r.o).sort((a,b)=>b.day.localeCompare(a.day)||b.pno-a.pno),
+      B=rs.filter(r=>r.t==="b").map(r=>r.b).sort((a,b)=>b.day.localeCompare(a.day));
+    const phones=[...new Map([...G.map(g=>g.phone||g.id),...O.map(o=>o.phone),...B.map(b=>b.phone)].filter(p=>normPh(p)).map(p=>[normPh(p),String(p).trim()])).values()];
+    const emails=[...new Set([...G.map(g=>g.email),...B.map(b=>b.email)].map(normEm).filter(Boolean))];
+    // newest name wins: profile first (staff may have corrected it), then latest booking or order
+    const name=String((G.find(g=>g.name)||{}).name||[...B.map(b=>({d:b.day,n:b.name})),...O.map(o=>({d:o.day,n:o.name}))].filter(x=>x.n).sort((a,b)=>b.d.localeCompare(a.d)).map(x=>x.n)[0]||"").trim();
+    // bookings
+    const bk=B.length,came=B.filter(b=>b.done).length,noshow=B.filter(b=>b.status==="noshow").length,cancelled=B.filter(b=>b.status==="cancelled").length;
+    const ahead=B.filter(b=>!b.done&&b.day>=t&&b.status!=="noshow"&&b.status!=="cancelled").length;
+    const visits=Math.max(came,G.reduce((a,g)=>a+Math.max(0,+g.visits||0),0));
+    const eatSpend=G.reduce((a,g)=>a+(+g.spend||0),0);
+    // takeaways: the orders themselves; the profiles' website count covers any that were cleared from the till
+    const pTa=G.reduce((a,g)=>a+Math.max(0,+g.ta||0),0),pTaSpend=G.reduce((a,g)=>a+(+g.taSpend||0),0);
+    const oSpend=O.reduce((a,o)=>a+o.total,0),tillOnly=O.filter(o=>!o.web);
+    const webOrders=O.length-tillOnly.length;
+    const ta=Math.max(O.length,pTa+tillOnly.length);
+    const taSpend=webOrders>=pTa?oSpend:pTaSpend+tillOnly.reduce((a,o)=>a+o.total,0);
+    // what they order: profiles (eat-in and website), plus orders the profiles don't know about
+    const items={};G.forEach(g=>{if(g.items&&typeof g.items==="object")for(const n in g.items)if(+g.items[n]>0)items[n]=(items[n]||0)+(+g.items[n])});
+    (G.length?tillOnly:O).forEach(o=>{for(const n in o.items)items[n]=(items[n]||0)+o.items[n]});
+    const bday=(G.find(g=>/^\d\d-\d\d$/.test(g.bday||""))||{}).bday||"";
+    const mkt=G.some(g=>g.mkt===false)?"no":G.some(g=>g.mkt===true)?"yes":"";
+    const mg=G.find(g=>g.mkt===true)||{};
+    const last=[...G.map(g=>g.last),...G.map(g=>g.lastTa),...O.map(o=>o.day),...B.filter(b=>b.done||b.day<=t&&b.status!=="cancelled"&&b.status!=="noshow").map(b=>b.day)].filter(d=>isDay(d)&&d<=t).sort().pop()||"";
+    const firstMs=G.map(g=>+g.created||0).filter(Boolean),firstDay=[...O.map(o=>o.day),...B.map(b=>b.day)].sort()[0]||"";
+    const kept=Math.max(visits,bk-noshow-cancelled-ahead);
+    return {id,name,phone:phones[0]||"",phones,email:emails[0]||"",emails,bday,
+      bookings:Math.max(bk,visits),came:visits,noshow,cancelled,ahead,ta,times:kept+ta,eatSpend,taSpend,spend:eatSpend+taSpend,
+      items:Object.entries(items).sort((a,b)=>b[1]-a[1]),last,first:firstMs.length?new Date(Math.min(...firstMs)).toISOString().slice(0,10):"",firstDay,
+      mkt,mktAt:mg.mktAt||"",mktHow:String(mg.mktHow||""),
+      orders:O.slice(0,10),books:B.slice(0,10)};
+  }).filter(c=>c.name||c.phone||c.email);
+}
 
 async function loadCustomers(force){
   if(cs.loading)return;cs.loading=true;cs.err="";if(!cs.list)$("view").innerHTML=`<p class="loading">Loading customers…</p>`;
-  try{const rows=await DB.guests(force);cs.list=rows.map(custOf).filter(c=>c.name||c.phone||c.email)}
+  try{const [g,tk,bk]=await Promise.all([DB.guests(force),DB.takeaways(force),DB.bookers(force)]);
+    cs.list=buildCustomers(g,tk,bk);
+    cs.hint=DB.usingSafeLogin()&&!g.length&&!bk.length?"No customers came through. If you sign in with the dashboard-only login, run the updated supabase/dashboard-readonly.sql once in Supabase (it's safe to run again).":""}
   catch(e){if(e.status===401){cs.loading=false;showSignin("Please sign in again.");return}
     cs.err=e.status===403||/permission|denied|RLS/i.test(e.message||"")?"This login can't read the customer list yet. Run the updated supabase/dashboard-readonly.sql once in Supabase (it's safe to run again).":"Couldn't load customers. Check the internet and try again."}
   cs.loading=false;if(st.view==="customers")renderCustomers();
 }
 function custRows(){
   const q=cq.text.trim().toLowerCase(),qd=q.replace(/\D/g,""),t=RP.todayKey();
-  let l=cs.list.filter(c=>!q||c.name.toLowerCase().includes(q)||c.email.toLowerCase().includes(q)||(qd.length>=3&&c.phone.replace(/\D/g,"").includes(qd))||c.items.some(([n])=>n.toLowerCase().includes(q)));
+  let l=cs.list.filter(c=>!q||c.name.toLowerCase().includes(q)||c.emails.some(e=>e.includes(q))||(qd.length>=3&&c.phones.some(p=>p.replace(/\D/g,"").includes(qd)))||c.items.some(([n])=>n.toLowerCase().includes(q)));
   if(cq.show==="regular")l=l.filter(c=>c.times>=3);
   else if(cq.show==="offers")l=l.filter(c=>c.mkt==="yes");
   else if(cq.show==="away")l=l.filter(c=>c.last&&c.last<RP.addDays(t,-60));
   else if(cq.show==="bday")l=l.filter(c=>bdIn(c.bday)<=30);
-  const by={visits:(a,b)=>b.times-a.times||b.spend-a.spend,spend:(a,b)=>b.spend-a.spend,last:(a,b)=>(b.last||"").localeCompare(a.last||""),
-    name:(a,b)=>(a.name||"~").localeCompare(b.name||"~"),bday:(a,b)=>bdIn(a.bday)-bdIn(b.bday)}[cq.show==="bday"?"bday":cq.sort];
+  const by={times:(a,b)=>b.times-a.times||b.spend-a.spend,bookings:(a,b)=>b.bookings-a.bookings||b.came-a.came,ta:(a,b)=>b.ta-a.ta||b.taSpend-a.taSpend,
+    spend:(a,b)=>b.spend-a.spend,last:(a,b)=>(b.last||"").localeCompare(a.last||""),name:(a,b)=>(a.name||"~").localeCompare(b.name||"~"),bday:(a,b)=>bdIn(a.bday)-bdIn(b.bday)}[cq.show==="bday"?"bday":cq.sort];
   return l.sort(by);
 }
 function renderCustomers(){
   if(!cs.list){if(cs.err){$("view").innerHTML=`<p class="banner">${esc(cs.err)}</p><button class="btn ghost" id="cretry">Try again</button>`;$("cretry").onclick=()=>loadCustomers(true)}else loadCustomers();return}
-  const L=cs.list,yes=L.filter(c=>c.mkt==="yes"),t=RP.todayKey();
-  const withEmail=L.filter(c=>c.email).length,withMob=L.filter(c=>mobile(c.phone)).length,regs=L.filter(c=>c.times>=3).length;
+  const L=cs.list,yes=L.filter(c=>c.mkt==="yes");
+  const withEmail=L.filter(c=>c.email).length,withMob=L.filter(c=>c.phones.some(mobile)).length,regs=L.filter(c=>c.times>=3).length;
   const top=L.slice().sort((a,b)=>b.times-a.times||b.spend-a.spend).filter(c=>c.times).slice(0,8);
   const bds=L.filter(c=>bdIn(c.bday)<=14).sort((a,b)=>bdIn(a.bday)-bdIn(b.bday)).slice(0,8);
+  const how=c=>[c.came?c.came+" eat-in":"",c.ta?c.ta+" takeaway":""].filter(Boolean).join(", ");
   $("stamp").textContent="";
-  $("view").innerHTML=`${cs.err?`<p class="banner">${esc(cs.err)}</p>`:""}<div class="grid">
+  $("view").innerHTML=`${cs.err||cs.hint?`<p class="banner">${esc(cs.err||cs.hint)}</p>`:""}<div class="grid">
     ${kpi("c3 hero","Customers",L.length,regs+(regs===1?" regular":" regulars")+" (3 or more times)")}
     ${kpi("c3","With an email",withEmail,L.length?Math.round(withEmail/L.length*100)+"% of customers":"")}
     ${kpi("c3","With a mobile number",withMob,L.length?Math.round(withMob/L.length*100)+"% of customers":"")}
     ${kpi("c3","Agreed to offers",yes.length,yes.length?"you can send these offers":"nobody has been asked yet")}
-    ${card("c6","Best customers",top.length?bars(top.map(c=>[c.name||c.phone,c.times,c.times+"× · "+money0(c.spend),c.visits&&c.ta?c.visits+" eat-in, "+c.ta+" takeaway":c.ta?"takeaway":"eat-in"]),v=>v):empty("Nobody has come back yet."))}
+    ${card("c6","Best customers",top.length?bars(top.map(c=>[c.name||c.phone||c.email,c.times,c.times+"× · "+money0(c.spend),how(c)]),v=>v):empty("Nobody has come back yet."))}
     ${card("c6","Birthdays in the next 2 weeks",bds.length?rows(bds.map(c=>{const n=bdIn(c.bday);return [c.name||c.phone,n===0?"today":n===1?"tomorrow":"in "+n+" days",bdTxt(c.bday)+(c.mkt==="yes"?" · agreed to offers":"")]})):empty("No birthdays saved in the next 2 weeks."))}
     <section class="card c12"><div class="dbar">
       <input id="csearch" type="search" placeholder="Find a name, phone, email or dish" value="${esc(cq.text)}" aria-label="Find a customer">
       <div class="seg" role="group" aria-label="Show">${[["all","Everyone"],["regular","Regulars"],["offers","Agreed to offers"],["away","Not been for 2 months"],["bday","Birthdays"]].map(([k,x])=>`<button data-cs="${k}" class="${cq.show===k?"on":""}">${x}</button>`).join("")}</div>
-      <label class="sel">Sort <select id="csort">${[["visits","Most times"],["spend","Most spent"],["last","Last time in"],["name","Name"]].map(([k,x])=>`<option value="${k}"${cq.sort===k?" selected":""}>${x}</option>`).join("")}</select></label>
+      <label class="sel">Sort <select id="csort">${[["times","Most times"],["bookings","Most bookings"],["ta","Most takeaways"],["spend","Most spent"],["last","Last time in"],["name","Name"]].map(([k,x])=>`<option value="${k}"${cq.sort===k?" selected":""}>${x}</option>`).join("")}</select></label>
       <button class="btn ghost" id="ccopy">Copy offers list</button>
       <button class="btn ghost" id="cload" aria-label="Reload customers">Reload</button>
     </div><div id="ctable"></div></section>
@@ -250,23 +306,27 @@ function renderCustomers(){
 }
 function drawCustomers(){
   const el=$("ctable");if(!el)return;const l=custRows();
-  if(!cs.list.length){el.innerHTML=`<p class="empty" style="padding:14px 0">No customers saved yet. They're added when a booked guest's bill is paid, when someone orders takeaway on the website, or when staff add one in 👤 Guest profiles on the till.</p>`;return}
+  if(!cs.list.length){el.innerHTML=`<p class="empty" style="padding:14px 0">No customers saved yet. They appear here as soon as someone books or orders a takeaway with their phone number or email, on the website or on the till.</p>`;return}
   if(!l.length){el.innerHTML=`<p class="empty" style="padding:14px 0">Nobody matches that.</p>`;return}
   const shown=l.slice(0,300);
-  el.innerHTML=`<div class="scroll"><table class="dt ct"><thead><tr><th>Customer</th><th class="n">Times</th><th class="n">Eat-in</th><th class="n">Takeaway</th><th class="n">Spent</th><th>Usually has</th><th>Last time</th><th>Offers</th></tr></thead><tbody>
-    ${shown.map(c=>`<tr class="cr${cq.open===c.id?" open":""}" data-c="${esc(c.id)}" tabindex="0"><td><b>${esc(c.name||"No name")}</b><small>${esc([c.phone,c.email].filter(Boolean).join(" · "))}</small></td>
-      <td class="n"><b>${c.times}</b></td><td class="n">${c.visits}</td><td class="n">${c.ta}</td><td class="n">${esc(money(c.spend))}</td>
+  const bkCell=c=>c.bookings?`<b>${c.bookings}</b><small>${esc([c.came?c.came+" came":"",c.ahead?c.ahead+" coming":"",c.noshow?c.noshow+" no-show":"",c.cancelled?c.cancelled+" cancelled":""].filter(Boolean).join(" · "))}</small>`:(c.came?`<small>${c.came} came</small>`:"0");
+  el.innerHTML=`<div class="scroll"><table class="dt ct"><thead><tr><th>Customer</th><th class="n">Bookings</th><th class="n">Takeaways</th><th class="n">Total spent</th><th>Usually has</th><th>Last time</th><th>Offers</th></tr></thead><tbody>
+    ${shown.map(c=>`<tr class="cr${cq.open===c.id?" open":""}" data-c="${esc(c.id)}" tabindex="0"><td><b>${esc(c.name||"No name")}</b><small>${esc([c.phones.join(", "),c.emails.join(", ")].filter(Boolean).join(" · "))}</small></td>
+      <td class="n bk">${bkCell(c)}</td><td class="n"><b>${c.ta}</b>${c.ta?`<small>${esc(money(c.taSpend))}</small>`:""}</td><td class="n"><b>${esc(money(c.spend))}</b></td>
       <td class="fav">${esc(c.items.slice(0,3).map(x=>x[0]).join(", ")||"—")}</td><td>${c.last?esc(dShort(c.last))+`<small>${esc(ago(c.last))}</small>`:"—"}</td><td>${offerTag(c)}</td></tr>
-      ${cq.open===c.id?`<tr class="more"><td colspan="8">${custMore(c)}</td></tr>`:""}`).join("")}
-  </tbody></table></div><p class="muted" style="font-size:13px;margin:10px 0 0">${l.length>shown.length?"Showing the first 300 of "+l.length+". Search to find others. ":l.length+" "+(l.length===1?"customer":"customers")+". "}Tap a customer to see everything they order. "Times" counts paid visits from bookings and takeaway orders.</p>`;
+      ${cq.open===c.id?`<tr class="more"><td colspan="7">${custMore(c)}</td></tr>`:""}`).join("")}
+  </tbody></table></div><p class="muted" style="font-size:13px;margin:10px 0 0">${l.length>shown.length?"Showing the first 300 of "+l.length+". Search to find others. ":l.length+" "+(l.length===1?"customer":"customers")+". "}Bookings and takeaways with the same phone number or the same email count as one customer. Tap a customer to see everything.</p>`;
 }
 function custMore(c){
   const it=c.items.slice(0,15);
-  return `<div class="cmore"><div><h4>Everything they order</h4>${it.length?`<div class="tags">${it.map(([n,q])=>`<span>${esc(n)} <b>×${+q}</b></span>`).join("")}</div>`:empty("Nothing saved yet.")}</div>
-    <div><h4>Details</h4>${rows([["Eat-in visits",c.visits+(c.eatSpend?" · "+money(c.eatSpend):"")],["Takeaway orders",c.ta+(c.taSpend?" · "+money(c.taSpend):"")],
-      ["Average spend",c.times?money(c.spend/c.times):"—"],["Birthday",bdTxt(c.bday)||"—"],["First saved",c.first?new Date(c.first).toLocaleDateString("en-GB",{day:"numeric",month:"short",year:"numeric"}):"—"],
+  const bst={confirmed:"confirmed",pending:"pending",noshow:"no-show",cancelled:"cancelled",walkout:"walked out"};
+  return `<div class="cmore"><div><h4>Everything they order</h4>${it.length?`<div class="tags">${it.map(([n,q])=>`<span>${esc(n)} <b>×${+q}</b></span>`).join("")}</div>`:empty("Nothing saved yet.")}
+      <h4 style="margin-top:16px">Details</h4>${rows([["Bookings",c.bookings+(c.came?" · came "+c.came:"")+(c.noshow?" · no-show "+c.noshow:"")+(c.cancelled?" · cancelled "+c.cancelled:"")],
+      ["Spent eating in",money(c.eatSpend)],["Takeaways",c.ta+" · "+money(c.taSpend)],["Average spend",c.times?money(c.spend/c.times):"—"],["Birthday",bdTxt(c.bday)||"—"],
+      ["First seen",c.first||c.firstDay?dShort([c.first,c.firstDay].filter(Boolean).sort()[0]):"—"],
       ["Offers",c.mkt==="yes"?"Agreed"+(c.mktAt?" on "+String(c.mktAt).slice(0,10):"")+(c.mktHow?" ("+c.mktHow+")":""):c.mkt==="no"?"Said no":"Not asked yet"]])}</div>
-    ${c.orders.length?`<div><h4>Recent takeaways</h4>${rows(c.orders.map(o=>[(o.d?dShort(o.d):"")+(o.pno?" · #"+o.pno:""),money(o.t),String(o.list||"")]))}</div>`:""}</div>`;
+    <div><h4>Bookings</h4>${c.books.length?rows(c.books.map(b=>[dShort(b.day)+" · "+b.size+(b.size===1?" guest":" guests"),b.done?"came":bst[b.status]||b.status,b.web?"website":""])):empty("No bookings.")}</div>
+    <div><h4>Takeaways</h4>${c.orders.length?rows(c.orders.map(o=>[dShort(o.day)+(o.pno?" · #"+o.pno:""),money(o.total),(o.web?"website · ":"")+Object.entries(o.items).map(([n,q])=>(q>1?q+"× ":"")+n).join(", ").slice(0,160)])):empty("No takeaways.")}</div></div>`;
 }
 function wireCustomers(){
   $("csearch").addEventListener("input",e=>{cq.text=e.target.value;drawCustomers()});
@@ -276,9 +336,9 @@ function wireCustomers(){
   $("ctable").addEventListener("click",tog);
   $("ctable").addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();tog(e)}});
   $("cload").addEventListener("click",()=>loadCustomers(true));
-  $("ccopy").addEventListener("click",async()=>{const b=$("ccopy"),ok=cs.list.filter(c=>c.mkt==="yes"&&(c.email||mobile(c.phone)));
+  $("ccopy").addEventListener("click",async()=>{const b=$("ccopy"),ok=cs.list.filter(c=>c.mkt==="yes"&&(c.email||c.phones.some(mobile)));
     if(!ok.length){b.textContent="Nobody has agreed yet";setTimeout(()=>{if($("ccopy"))$("ccopy").textContent="Copy offers list"},2500);return}
-    const t=["Name\tEmail\tMobile\tTimes\tLast time"].concat(ok.map(c=>[c.name,c.email,mobile(c.phone)?c.phone:"",c.times,c.last].join("\t")));
+    const t=["Name\tEmail\tMobile\tBookings\tTakeaways\tLast time"].concat(ok.map(c=>[c.name,c.email,c.phones.find(mobile)||"",c.bookings,c.ta,c.last].join("\t")));
     try{await navigator.clipboard.writeText(t.join("\n"));b.textContent="Copied "+ok.length+" ✓"}catch(_){b.textContent="Couldn't copy"}
     setTimeout(()=>{if($("ccopy"))$("ccopy").textContent="Copy offers list"},2500)});
 }

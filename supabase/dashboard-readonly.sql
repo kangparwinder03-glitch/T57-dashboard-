@@ -2,10 +2,10 @@
 --
 -- What this does:
 --   * Lets the logins you list below READ the restaurant's figures through a read-only window (t57_dash_docs).
---   * That window leaves out takeaway names and phone numbers on orders, guest names, phones and emails
---     on bookings, staff PINs and training data.
---   * It shows the guest profiles (👤 Guest profiles in the till) for the Customers screen: name, phone, email,
---     birthday, visits, spend, favourite dishes and whether they agreed to offers. Allergies and notes are left out.
+--   * That window leaves out staff PINs, payment notes, booking notes, the other guests' details on a booking,
+--     allergies and staff notes on guest profiles, and training data.
+--   * For the Customers screen it shows: the name and phone on takeaway orders, the lead guest's name, phone and
+--     email on bookings, and the guest profiles (👤 Guest profiles in the till) without allergies or notes.
 --   * Dashboard logins can never save, change or delete anything. That holds even if lockdown.sql is run
 --     again later (re-running lockdown.sql adds every login to the restaurant list; the "no write" rules
 --     below still stop the dashboard ones).
@@ -47,7 +47,7 @@ create policy "t57 dash no update" on public.t57_docs as restrictive for update 
 create policy "t57 dash no delete" on public.t57_docs as restrictive for delete to authenticated
   using (not (select public.t57_dash_ok()));
 
--- 3. Bookings without personal details: keeps status, party size and how many guests were named.
+-- 3. Bookings, slimmed: status, party size, how many guests were named, and only the lead guest's name, phone and email.
 create or replace function public.t57_dash_bk(b jsonb) returns jsonb
 language sql immutable set search_path = public as $$
   select case when jsonb_typeof(b) = 'object' then
@@ -56,7 +56,10 @@ language sql immutable set search_path = public as $$
       'table', b -> 'table', 'paidAt', b -> 'paidAt', 'label', b -> 'label',
       'named', (select count(*) from jsonb_array_elements(case when jsonb_typeof(b -> 'guests') = 'array' then b -> 'guests' else '[]'::jsonb end) g
                 where coalesce(btrim(g ->> 'name'), '') <> ''),
-      'g0', left(md5(coalesce(b -> 'guests' -> 0 ->> 'name', '')), 8)))
+      'g0', left(md5(coalesce(b -> 'guests' -> 0 ->> 'name', '')), 8),
+      -- the lead guest's contact details, for the Customers screen (who booked, and how often)
+      'nm', left(b -> 'guests' -> 0 ->> 'name', 60), 'ph', left(b -> 'guests' -> 0 ->> 'phone', 30),
+      'em', left(b ->> 'email', 80)))
   else b end;
 $$;
 create or replace function public.t57_dash_plan(d jsonb) returns jsonb
@@ -75,7 +78,7 @@ $$;
 create or replace view public.t57_dash_docs with (security_barrier = true) as
   select coll, id,
     case coll
-      when 'tickets' then data - 'pname' - 'pphone' - 'payNote'
+      when 'tickets' then data - 'payNote'
       when 'staff'   then jsonb_build_object('name', data -> 'name')
       when 'plan23'  then public.t57_dash_plan(data)
       when 'guests'  then data - 'allergy' - 'notes'
