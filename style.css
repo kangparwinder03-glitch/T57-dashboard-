@@ -83,6 +83,7 @@ main{padding:22px max(28px,env(safe-area-inset-right)) 48px 28px}
 .tags{display:flex;flex-wrap:wrap;gap:6px}.tags span{background:var(--bg);border-radius:999px;padding:4px 10px;font-size:13px}
 .loading{color:var(--muted);padding:40px 0;text-align:center}
 
+.ath{font:700 26px/1.1 var(--f-d);margin:0}
 .dbar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin-bottom:12px}
 .dbar input[type=search]{font:inherit;font-size:16px;padding:11px 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);flex:1 1 240px;max-width:420px}
 .chk{display:flex;gap:8px;align-items:center;min-height:44px}.chk input{width:20px;height:20px;accent-color:var(--basil)}

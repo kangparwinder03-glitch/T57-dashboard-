@@ -156,5 +156,45 @@ async function loadPeriod(db,kind,k){
     change:Rp.paidAmt>0?(R.paidAmt-Rp.paidAmt)/Rp.paidAmt:null,loadedAt:Date.now()});
 }
 
-window.T57Report=Object.freeze({loadPeriod,periodRange,todayKey,addDays,buildReport,cleanTicket,catOf,applyMenu,tillVer:()=>TILL_VER});
+// ---------- all time: every dish, most to least ordered ----------
+// Each finished business day is counted once and the day's totals (dish counts only, no customer details)
+// are kept on this device. So the ranking never goes down: past days are never downloaded again, and they
+// stay counted on this device even if old orders are later cleared from the till.
+const AT_KEY="t57dash-alltime-v1";
+function atLoad(){try{const v=JSON.parse(localStorage.getItem(AT_KEY)||"null");if(v&&v.days&&typeof v.days==="object")return v}catch(_){}return {days:{}}}
+function atSave(v){try{localStorage.setItem(AT_KEY,JSON.stringify(v));return true}catch(_){return false}}
+const baseName=n=>{let b=n;const xl=/ \(XL\)$/.test(b);if(xl)b=b.slice(0,-5);if(ITEMS[b]&&ITEMS[b].alias)b=ITEMS[b].alias;return ITEMS[b]?b:n};
+// one day's tickets -> {dish: [sold, takeaway]} using the Day Report's rules (no held, rejected or empty tickets; no voided lines)
+function tallyDay(tk){const out={};
+  tk.forEach(t=>{if(!t||t.hold||t.rejected||!Array.isArray(t.items)||!t.items.length)return;const away=!!t.pickup&&!t.walk;
+    t.items.slice(0,80).forEach(x=>{if(!x||x.v)return;const n=str(x.n,80);if(!n)return;if(!ITEMS[n])regCustom(n,t.station);
+      const q=Math.max(1,Math.min(99,Math.floor(+x.q)||1)),k=baseName(n),c=out[k]||(out[k]=[0,0,0]);c[0]+=q;if(away)c[1]+=q;c[2]=Math.round((c[2]+q*Math.max(0,+x.p||0))*100)/100})});
+  return out}
+async function loadAllTime(db,onProgress,fresh){
+  applyMenu(await db.menu().catch(()=>null));
+  const store=fresh?{days:{}}:atLoad(),t=todayKey();
+  const dbFirst=await db.firstDay();
+  const first=[store.first,dbFirst].filter(Boolean).sort()[0]||t;store.first=first;
+  // past days not counted yet, fetched a month at a time
+  const need=[];if(dbFirst)for(let k=dbFirst;k<t;k=addDays(k,1))if(!store.days[k])need.push(k);
+  for(let i=0;i<need.length;){const s=need[i];let j=i;while(j+1<need.length&&need[j+1]===addDays(need[j],1)&&j-i<30)j++;const e=need[j];
+    const tk=await db.lines(s,e);const by={};tk.forEach(r=>{(by[r.date]=by[r.date]||[]).push(r)});
+    for(let x=i;x<=j;x++)store.days[need[x]]=tallyDay(by[need[x]]||[]);
+    i=j+1;if(onProgress)onProgress(i,need.length)}
+  const saved=atSave(store);
+  const today=tallyDay(await db.lines(t,t));
+  // add it all up
+  const tot={};const add=d=>{for(const k in d){const c=tot[k]||(tot[k]=[0,0,0]);c[0]+=d[k][0];c[1]+=d[k][1];c[2]+=d[k][2]||0}};
+  Object.values(store.days).forEach(add);add(today);
+  // every menu item, 0 if never ordered, plus anything ordered that's no longer on the menu
+  const rows={};
+  MENU_NOW.forEach(([cat,list])=>list.forEach(([n])=>{if(!rows[n])rows[n]={n,en:EN_OF[n]||"",cat,q:0,tk:0,v:0,onMenu:true}}));
+  for(const k in tot){const r=rows[k]||(rows[k]={n:k,en:EN_OF[k]||"",cat:catOf(k),q:0,tk:0,v:0,onMenu:false});r.q=tot[k][0];r.tk=tot[k][1];r.v=Math.round(tot[k][2]*100)/100}
+  const list=Object.values(rows).map(r=>Object.assign(r,{bar:BAR_CATS.has(r.cat),addon:isPizzaAddon(r.n)}))
+    .sort((a,b)=>b.q-a.q||b.v-a.v||a.n.localeCompare(b.n));
+  return {first:store.first,rows:list,today:t,saved,days:Object.values(store.days).filter(d=>Object.keys(d).length).length+(Object.keys(today).length?1:0)}
+}
+function resetAllTime(){try{localStorage.removeItem(AT_KEY)}catch(_){}}
+
+window.T57Report=Object.freeze({loadAllTime,resetAllTime,loadPeriod,periodRange,todayKey,addDays,buildReport,cleanTicket,catOf,applyMenu,tillVer:()=>TILL_VER});
 })();

@@ -104,6 +104,12 @@ const db={
     .then(rows=>rows.map(r=>Object.assign({id:r.id},...TICKET_FIELDS.map(f=>r[f]!=null?{[f]:r[f]}:{})))),r=>r.date),
   // bookings for days s..e: guest names and phones are dropped straight away and never shown
   plans:dayCache((s,e)=>readAll("plan23","id,data",[["id","gte."+s],["id","lte."+e]]).then(rows=>rows.map(r=>({id:r.id,bk:bookingsOf(r.data)}))),r=>r.id),
+  // all-time ranking: just the order lines for days s..e (nothing else), not cached here (the ranking keeps its own day totals)
+  lines:(s,e)=>readAll("tickets",sel(["date","items","hold","rejected","pickup","walk","station"]),[["@date","gte."+s],["@date","lte."+e]])
+    .then(rows=>rows.map(r=>({id:r.id,date:r.date,items:r.items,hold:r.hold,rejected:r.rejected,pickup:r.pickup,walk:r.walk,station:r.station}))),
+  // the first business day the till has orders for (one tiny row)
+  firstDay:()=>table().then(()=>req("GET","/rest/v1/"+TABLE,{query:[["coll","eq.tickets"],["select","d:data->>date"],[dateCol(),"gte.2000-01-01"],["order",dateCol()+".asc"],["limit","1"]]}))
+    .then(r=>r[0]&&/^\d{4}-\d\d-\d\d$/.test(r[0].d||"")?r[0].d:""),
   // shifts that started between a and b (ms)
   shifts:(a,b)=>readAll("shifts",sel(["staff","in","out","breaks"]),[["data->in","gte."+a],["data->in","lt."+b]]),
   // staff names only (no PINs)
