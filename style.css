@@ -119,3 +119,15 @@ main{padding:22px max(28px,env(safe-area-inset-right)) 48px 28px}
 .st{font-weight:600}.st.green{color:var(--basil)}.st.amber{color:var(--warn)}.st.red{color:var(--bad)}.st.grey{color:var(--muted)}
 .dnote{font-size:13px;margin:10px 0 0}
 @media(max-width:760px){.dev{grid-template-columns:14px minmax(0,1fr)}.dev .ds{grid-column:2;text-align:left}}
+
+/* Customers */
+.sel{display:flex;gap:8px;align-items:center;color:var(--muted)}
+.sel select{font:inherit;font-size:16px;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.tag{display:inline-block;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:600;background:var(--bg);color:var(--muted)}
+.tag.ok{background:var(--basil-soft);color:var(--basil)}.tag.no{background:var(--bad-soft);color:var(--bad)}
+.ct tr.cr{cursor:pointer}.ct tr.cr:hover td,.ct tr.cr.open td{background:var(--basil-soft)}
+.ct td.fav{white-space:normal;max-width:280px;color:var(--muted);font-size:14px}
+.ct tr.more td{background:var(--bg);white-space:normal}
+.cmore{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:18px;padding:6px 2px}
+.cmore h4{margin:0 0 8px;font-size:13px;color:var(--muted)}
+.rules{margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px}
