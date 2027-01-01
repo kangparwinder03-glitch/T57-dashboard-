@@ -196,5 +196,6 @@ async function loadAllTime(db,onProgress,fresh){
 }
 function resetAllTime(){try{localStorage.removeItem(AT_KEY)}catch(_){}}
 
-window.T57Report=Object.freeze({loadAllTime,resetAllTime,loadPeriod,periodRange,todayKey,addDays,buildReport,cleanTicket,catOf,applyMenu,tillVer:()=>TILL_VER});
+window.T57Report=Object.freeze({loadAllTime,resetAllTime,loadPeriod,periodRange,todayKey,addDays,buildReport,cleanTicket,cleanShift,catOf,applyMenu,
+  baseName,isAddon:isPizzaAddon,isBar:n=>BAR_CATS.has(catOf(n)),menuNow:()=>MENU_NOW,dayOf:t=>keyOf(new Date(t-5*3600e3)),tillVer:()=>TILL_VER});
 })();
