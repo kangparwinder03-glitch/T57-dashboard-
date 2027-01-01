@@ -1,6 +1,6 @@
 // Trattoria 57 dashboard: screens. Reads through T57DB (read-only) and works figures out with T57Report.
 (function(){
-const DB=window.T57DB,RP=window.T57Report;
+const DB=window.T57DB,RP=window.T57Report,IN=window.T57Insights;
 const $=id=>document.getElementById(id);
 const esc=v=>String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money=n=>"£"+(+n||0).toLocaleString("en-GB",{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -15,7 +15,7 @@ const dShort=k=>new Date(k+"T12:00:00").toLocaleDateString("en-GB",{day:"numeric
 const BAR_SECTIONS=new Set(["Soft Drinks","Beer & Cider","Wine","Prosecco & Spritz","Spirits","Gin","Mixers","Shots","Hot Drinks"]);
 const dq={text:"",unsold:false,where:"all"};   // Every dish: search, show unsold, eat-in/takeaway filter
 const st={kind:"day",key:RP.todayKey(),view:"overview",data:null,loading:false,last:"",seq:0};
-try{const v=JSON.parse(localStorage.getItem("t57dash-ui")||"{}");if(["day","week","month"].includes(v.kind))st.kind=v.kind;if(["overview","dishes","alltime","sales","staff","customers","devices"].includes(v.view))st.view=v.view}catch(_){}
+try{const v=JSON.parse(localStorage.getItem("t57dash-ui")||"{}");if(["day","week","month"].includes(v.kind))st.kind=v.kind;if(["overview","insights","dishes","alltime","sales","staff","customers","devices"].includes(v.view))st.view=v.view}catch(_){}
 const saveUi=()=>{try{localStorage.setItem("t57dash-ui",JSON.stringify({kind:st.kind,view:st.view}))}catch(_){}};
 
 // ---------- sign in ----------
@@ -24,7 +24,7 @@ $("signinForm").addEventListener("submit",async ev=>{ev.preventDefault();const b
   try{await DB.signIn($("email").value.trim(),$("password").value);$("password").value="";start()}
   catch(e){showSignin(e.status===400||e.status===401?"That email or password isn't right.":"Couldn't reach the database. Check the internet and try again.")}
   finally{b.disabled=false;b.textContent="Sign in"}});
-$("signout").addEventListener("click",()=>{DB.signOut();st.data=null;dv.data=null;cs.list=null;cs.err="";cs.at=0;try{localStorage.removeItem("t57dash-customers")}catch(_){}$("view").innerHTML="";showSignin("")});
+$("signout").addEventListener("click",()=>{DB.signOut();st.data=null;dv.data=null;cs.list=null;cs.err="";cs.at=0;IN.forget();ins.h=null;ins.today=null;ins.err="";$("insDot").hidden=true;try{localStorage.removeItem("t57dash-customers")}catch(_){}$("view").innerHTML="";showSignin("")});
 
 // ---------- controls ----------
 document.querySelectorAll("[data-kind]").forEach(b=>b.addEventListener("click",()=>{st.kind=b.dataset.kind;saveUi();load()}));
@@ -44,7 +44,7 @@ async function load(quiet){
   const my=++st.seq;
   document.querySelectorAll("[data-kind]").forEach(b=>b.classList.toggle("on",b.dataset.kind===st.kind));
   $("plabel").textContent=label();const P=RP.periodRange(st.kind,st.key);$("next").disabled=P.e>=RP.todayKey();
-  if(!quiet){st.data=null;if(st.view!=="customers")$("view").innerHTML=`<p class="loading">Loading ${esc(label().toLowerCase())}…</p>`}
+  if(!quiet){st.data=null;if(!["customers","insights"].includes(st.view))$("view").innerHTML=`<p class="loading">Loading ${esc(label().toLowerCase())}…</p>`}
   try{const d=await RP.loadPeriod(DB,st.kind,st.key);if(my!==st.seq)return;st.data=d;$("msg").hidden=true;if(!(quiet&&["alltime","customers"].includes(st.view)))render()}
   catch(e){if(my!==st.seq)return;if(e.status===401){showSignin("Please sign in again.");return}
     if(e.status===403||/permission|denied|RLS/i.test(e.message||"")){banner("This login isn't allowed to read the restaurant's figures. Check it's the dashboard login.");if(!quiet)$("view").innerHTML="";return}
@@ -71,11 +71,12 @@ const dish=x=>[x.n,x.q,x.q+" · "+money(x.v),x.en&&x.en!==x.n?x.en:""];
 // ---------- screens ----------
 function render(){
   document.querySelectorAll("[data-view]").forEach(b=>b.classList.toggle("on",b.dataset.view===st.view));
-  document.querySelector(".top").classList.toggle("nodate",st.view==="devices"||st.view==="customers");
+  document.querySelector(".top").classList.toggle("nodate",["devices","customers","insights"].includes(st.view));
   if(st.view==="devices"){renderDevices();return}
   $("top").hidden=st.view==="alltime";
   if(st.view==="alltime"){renderAllTime();return}
   if(st.view==="customers"){renderCustomers();return}
+  if(st.view==="insights"){renderInsights();return}
   const D=st.data;if(!D)return;const R=D.R;
   $("stamp").textContent="Updated "+new Date(D.loadedAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"});
   const cmp=st.kind==="day"?"same day last week":"last "+st.kind;
@@ -88,7 +89,7 @@ function render(){
       const r=[];for(let x=h0;x<=h1;x++)r.push([String(x),R.hours[x]||0]);chart=card("c8","Sales by hour",cols(r,-1))}
     else{const t=RP.todayKey();chart=card("c8",st.kind==="week"?"Sales by day":"Sales by day of the month",cols(D.byDay.map(x=>[st.kind==="week"?new Date(x.d+"T12:00:00").toLocaleDateString("en-GB",{weekday:"short"}):dayTick(x.d),x.v]),D.byDay.findIndex(x=>x.d===t)),
       D.best?`Best ${esc(dShort(D.best.d))} · ${esc(money0(D.best.v))}`:"")}
-    h+=`<div class="grid">
+    h+=`<div class="grid">${st.kind==="day"&&st.key===RP.todayKey()?`<div class="c12" id="insStrip">${insStrip()}</div>`:""}
       ${kpi("c6 hero","Takings (paid)",esc(money(R.paidAmt)),`${D.change!=null?`<span class="${D.change>=0?"up":"down"}">${esc(pct(D.change))}</span> on ${esc(cmp)} (${esc(money(D.Rp.paidAmt))}) · `:""}${R.openAmt?esc(money(R.openAmt))+" still open on "+R.openTables+" "+(R.openTables===1?"table":"tables"):"All bills closed"}`)}
       ${card("c6","Card and cash",`<div class="split"><i style="width:${cardP.toFixed(1)}%"></i><i style="width:${(R.paidAmt?100-cardP:0).toFixed(1)}%"></i></div>
         <div class="legend"><span>Card <b>${esc(money(R.card))}</b></span><span>Cash <b>${esc(money(R.cash))}</b></span><span>Tips <b>${esc(money(R.tips))}</b> (not in takings)</span></div>`)}
@@ -154,7 +155,76 @@ function render(){
   h+=`<p class="muted" style="margin-top:18px;font-size:13px">Figures use the same maths as the till's End of Day Report. Training orders are left out. Customer details are only loaded on the Customers screen.</p>`;
   $("view").innerHTML=h;
   if(st.view==="dishes")wireDishes();
+  if(st.view==="overview"&&$("insStrip"))loadInsights();
 }
+
+// ---------- Insights: what the figures mean (worked out in js/insights.js) ----------
+const ins={h:null,today:null,todayAt:0,busy:false,err:"",tried:0,prep:0};
+const TONE={bad:"Act now",warn:"Look into this",good:"Good news",info:"Good to know"};
+// today's orders: taken from the figures already on screen when they include today, otherwise fetched
+function insToday(){const t=RP.todayKey(),D=st.data;
+  if(D&&D.s<=t&&D.e>=t)return IN.digest(D.R.all.filter(x=>x.date===t),[],[]);
+  return ins.h&&ins.h.today===t?ins.today:null}
+function insThink(){return ins.h&&ins.h.today===RP.todayKey()?IN.think(ins.h,insToday(),Date.now()):null}
+async function loadInsights(force){
+  const t=RP.todayKey(),D=st.data,covered=D&&D.s<=t&&D.e>=t;
+  const old=!ins.h||ins.h.today!==t||Date.now()-ins.h.at>1800000,oldToday=!covered&&(!ins.today||Date.now()-ins.todayAt>120000);
+  if(ins.busy||!(force||old||st.view==="insights"&&oldToday)||(!force&&ins.err&&Date.now()-ins.tried<60000))return;
+  ins.busy=true;ins.tried=Date.now();
+  try{
+    if(force||old)ins.h=await IN.load(DB,(i,n)=>{const el=$("insload");if(el)el.textContent=`Learning your usual days… ${Math.round(i/n*100)}%`});
+    if(!covered){const tk=await DB.tickets(t,t);ins.today=IN.digest(tk.map(RP.cleanTicket).filter(Boolean),[],[]);ins.todayAt=Date.now()}
+    ins.err="";
+  }catch(e){if(e.status===401){ins.busy=false;showSignin("Please sign in again.");return}ins.err="Couldn't work out the insights. Check the internet and try again."}
+  ins.busy=false;if($("app").hidden)return;
+  if(st.view==="insights")renderInsights();else if($("insStrip"))$("insStrip").innerHTML=insStrip();
+}
+const tip=x=>`<div class="tip ${x.tone}"><span class="tg">${TONE[x.tone]}</span><div><b>${esc(x.title)}</b><small>${esc(x.why)}</small></div>${x.view?`<button class="link" data-go="${x.view}">See it</button>`:""}</div>`;
+document.addEventListener("click",e=>{const b=e.target.closest("[data-go]");if(!b)return;
+  // these pointers are about the last 7 days, so open a period that shows them
+  if(["sales","staff"].includes(b.dataset.go)){st.kind="week";st.key=RP.addDays(RP.todayKey(),-1);st.view=b.dataset.go;saveUi();load();return}
+  st.view=b.dataset.go;saveUi();render()});
+function insDot(A){$("insDot").hidden=!A.list.some(x=>x.tone==="bad")}
+function insStrip(){
+  const A=insThink();if(!A)return `<section class="card strip"><p class="empty" id="insload">${esc(ins.err||"Learning your usual days…")}</p></section>`;
+  insDot(A);const P=A.pace,top=A.list.filter(x=>x.tone!=="info").slice(0,3);
+  return `<section class="card strip"><h3>Insights<span class="r"><button class="link" data-go="insights">See all</button></span></h3>
+    ${P&&P.likely!=null&&!IN.special(RP.todayKey())&&!P.done?`<p class="say">Today should finish around <b>${esc(money0(P.likely))}</b> in sales. A usual ${esc(new Date(RP.todayKey()+"T12:00:00").toLocaleDateString("en-GB",{weekday:"long"}))} takes ${esc(money0(P.u.v))}.</p>`:""}
+    ${top.length?top.map(tip).join(""):`<p class="empty">${A.traded<14?"Still learning what's usual. Pointers appear after a few weeks of trading.":"Nothing needs your attention."}</p>`}</section>`}
+function renderInsights(){
+  loadInsights();
+  const A=insThink();
+  if(!A){$("view").innerHTML=ins.err?`<p class="banner">${esc(ins.err)}</p><button class="btn ghost" id="insretry">Try again</button>`:`<p class="loading" id="insload">Learning your usual days…</p>`;
+    if($("insretry"))$("insretry").onclick=()=>{ins.err="";loadInsights(true);renderInsights()};return}
+  insDot(A);
+  const t=RP.todayKey(),P=A.pace,day=new Date(t+"T12:00:00").toLocaleDateString("en-GB",{weekday:"long"}),sp=IN.special(t);
+  $("stamp").textContent="Based on "+A.traded+" trading days";
+  const range=u=>money0(u.lo)+" to "+money0(u.hi);
+  let today;
+  if(!P)today=kpi("c6 hero","Today so far","…","");
+  else today=kpi("c6 hero","Sales today so far",esc(money0(P.sofar)),P.by!=null?esc(P.early?`A usual ${day} takes ${money0(P.u.v)} over the whole day`:`${P.sofar>=P.by?money0(P.sofar-P.by)+" ahead of":money0(P.by-P.sofar)+" behind"} a usual ${day} at this time`):esc(P.u.closed?`You're usually closed on ${day}s`:`Not enough ${day}s yet to compare`))
+    +(P.likely!=null?kpi("c6",P.done?"A usual "+day:"Likely by the end of today",esc(money0(P.done?P.u.v:P.likely)),esc(P.done?"usually between "+range(P.u):"usually between "+money0(P.lo)+" and "+money0(P.hi))+(sp?" · "+esc(sp.name)+", so this is a rough guess":"")):kpi("c6","Likely by the end of today","—","needs at least 3 past "+esc(day)+"s"));
+  const pk=RP.addDays(t,ins.prep),pr=IN.prep(ins.h,pk),pd=new Date(pk+"T12:00:00").toLocaleDateString("en-GB",{weekday:"long"});
+  const max=Math.max(1,...A.heat.rows.flatMap(r=>r.cells));
+  const mv=(l,none)=>A.moves?l.length?rows(l.map(d=>[d.n,d.q+" sold","usually about "+Math.round(d.u)+" a week"])):empty(none):empty("Needs 3 weeks of trading first.");
+  const hl=h=>String(h%24).padStart(2,"0");
+  $("view").innerHTML=`${ins.err?`<p class="banner">${esc(ins.err)}</p>`:""}<div class="grid">${today}
+    ${card("c12","What to know",A.list.length?A.list.map(tip).join(""):empty(A.traded<14?"Still learning what's usual. Pointers appear after a few weeks of trading.":"Nothing needs your attention."))}
+    ${card("c6","The next 7 days",`<div class="scroll"><table class="dt"><thead><tr><th>Day</th><th class="n">Usual sales</th><th class="n">Booked</th></tr></thead><tbody>${A.ahead.map(x=>`<tr><td>${esc(new Date(x.k+"T12:00:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"}))}${x.special?`<small>${esc(x.special.name)}${x.special.big?", may not be a usual day":""}</small>`:""}</td><td class="n"><b>${x.u.v!=null?esc(money0(x.u.v)):x.u.closed?"Usually closed":"—"}</b>${x.u.v!=null?`<small>${esc(range(x.u))}</small>`:""}</td><td class="n">${x.guests?x.guests+(x.guests===1?" guest":" guests"):"—"}${x.bookings?`<small>${x.bookings+(x.bookings===1?" booking":" bookings")}</small>`:""}</td></tr>`).join("")}</tbody></table></div>
+      ${A.acc?`<p class="muted dnote">Over the last 4 weeks, the usual figure was typically ${Math.round(A.acc.off*100)}% off the real one.</p>`:""}`)}
+    ${card("c6","Likely to sell, for prep",pr.rows.length?rows(pr.rows.map(x=>[x.n,"about "+Math.round(x.q),"most on one day: "+x.max]))+`<p class="muted dnote">Average of your last ${pr.n} ${esc(pd)}s.</p>`:empty(`Needs at least 3 past ${pd}s.`),
+      `<span class="seg sm" role="group" aria-label="Prep for">${["Today","Tomorrow"].map((x,i)=>`<button data-prep="${i}" class="${ins.prep===i?"on":""}">${x}</button>`).join("")}</span>`)}
+    ${card("c6","Selling more than usual",A.moves?mv(A.moves.up,"Nothing stands out."):mv([]),"last 7 days")}
+    ${card("c6","Selling less than usual",A.moves?mv(A.moves.down,"Nothing stands out."):mv([]),"last 7 days")}
+    ${card("c12","When you're busy",A.heat.hours.length?`<div class="scroll"><table class="heat"><thead><tr><th></th>${A.heat.hours.map(h=>`<th>${hl(h)}</th>`).join("")}</tr></thead><tbody>${A.heat.rows.filter(r=>r.n).map(r=>`<tr><th>${r.name}</th>${r.cells.map((v,i)=>`<td style="--h:${Math.round(v/max*70)}%" title="${esc(r.name+" "+hl(A.heat.hours[i])+":00, average "+money0(v))}">${v>=1?Math.round(v):""}</td>`).join("")}</tr>`).join("")}</tbody></table></div><p class="muted dnote">Average sales in £ for each hour orders were sent. Darker means busier.</p>`:empty("Nothing yet."))}
+    ${card("c6","Dates coming up",A.dates.length?rows(A.dates.map(d=>[d.name,d.in===0?"today":d.in===1?"tomorrow":"in "+d.in+" days",new Date(d.k+"T12:00:00").toLocaleDateString("en-GB",{weekday:"long",day:"numeric",month:"long"})])):empty("None in the next 60 days."))}
+    ${card("c6","On the menu but not ordered",A.idle?A.idle.length?`<div class="tags">${A.idle.slice(0,40).map(n=>`<span>${esc(n)}</span>`).join("")}</div>${A.idle.length>40?`<p class="muted dnote">And ${A.idle.length-40} more.</p>`:""}`:empty("Everything on the menu has sold."):empty("Needs 4 weeks of trading first."),A.idle?`last ${Math.round(A.span/7)} weeks`:"")}
+  </div>
+  <p class="muted" style="margin-top:18px;font-size:13px">"Usual" is the middle value for the same weekday over the last 8 weeks. Closed days and special days such as Christmas are left out. Sales are after discounts and include bills not paid yet, so they can differ from takings. These are estimates from your own past orders, not promises.</p>`;
+  document.querySelectorAll("[data-prep]").forEach(b=>b.addEventListener("click",()=>{ins.prep=+b.dataset.prep;renderInsights()}));
+}
+// keep "so far today" moving while the screen is open
+setInterval(()=>{if(!document.hidden&&DB.email()&&st.view==="insights"&&!$("app").hidden)renderInsights()},120000);
 
 // ---------- All time: every menu item, most to least ordered ----------
 const at={data:null,busy:false,at:0,text:"",show:"all"};
